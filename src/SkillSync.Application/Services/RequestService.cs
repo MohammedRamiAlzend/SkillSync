@@ -1,0 +1,365 @@
+using SkillSync.Application.Abstractions;
+using SkillSync.Application.Dtos;
+using SkillSync.Domain.Common;
+using SkillSync.Domain.Entities;
+
+namespace SkillSync.Application.Services;
+
+/// <summary>
+/// Service requests and offers. Lifecycle:
+/// Open → (offer accepted) InProgress → Completed | Cancelled.
+/// Messaging unlocks only after acceptance. Ratings only after completion.
+/// </summary>
+public sealed class RequestService(
+    IRepository<User> users,
+    IRepository<Skill> skills,
+    IRepository<ServiceRequest> requests,
+    IRepository<Offer> offers,
+    IRepository<Message> messages,
+    IRepository<Notification> notifications,
+    IRepository<Rating> ratings,
+    IRepository<Block> blocks,
+    IUnitOfWork uow,
+    IClock clock,
+    Mapping mapping)
+{
+    public async Task<Result<RequestDto>> CreateAsync(Guid requesterId, CreateRequestRequest req, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(req.Title) || string.IsNullOrWhiteSpace(req.Description))
+            return Result<RequestDto>.Failure(ErrorCodes.Validation, "عنوان الطلب ووصفه مطلوبان");
+        if (ProfanityFilter.ContainsProfanity(req.Title + " " + req.Description + " " + req.ExchangeOffer))
+            return Result<RequestDto>.Failure(ErrorCodes.Profanity, "النص يحتوي ألفاظاً غير مقبولة");
+        var skill = await skills.GetByIdAsync(req.SkillId, ct);
+        if (skill is null || !skill.IsActive)
+            return Result<RequestDto>.Failure(ErrorCodes.NotFound, "المهارة غير موجودة");
+        if (req.TargetProviderId is not null)
+        {
+            if (req.TargetProviderId == requesterId)
+                return Result<RequestDto>.Failure(ErrorCodes.Validation, "لا يمكنك طلب خدمة من نفسك");
+            var target = await users.GetByIdAsync(req.TargetProviderId.Value, ct);
+            if (target is null || target.IsHidden || target.IsSuspended)
+                return Result<RequestDto>.Failure(ErrorCodes.NotFound, "المقدّم غير موجود");
+            if (await IsBlockedEitherWayAsync(requesterId, target.Id, ct))
+                return Result<RequestDto>.Failure(ErrorCodes.Blocked, "لا يمكن التواصل مع هذا المستخدم");
+        }
+        var request = new ServiceRequest
+        {
+            RequesterId = requesterId,
+            TargetProviderId = req.TargetProviderId,
+            SkillId = req.SkillId,
+            Title = req.Title.Trim(),
+            Description = req.Description.Trim(),
+            ExchangeOffer = req.ExchangeOffer.Trim(),
+            City = req.City.Trim(),
+            Status = RequestStatus.Open,
+            CreatedAtUtc = clock.UtcNow,
+        };
+        await requests.AddAsync(request, ct);
+        if (req.TargetProviderId is not null)
+            await NotifyAsync(req.TargetProviderId.Value, NotificationKind.System,
+                "طلب خدمة جديد موجّه إليك", request.Title, request.Id, ct);
+        await uow.SaveChangesAsync(ct);
+        return Result<RequestDto>.Success(await ToDtoAsync(request, ct));
+    }
+
+    public async Task<IReadOnlyList<RequestDto>> ListOpenAsync(
+        Guid viewerId, Guid? skillId, string? city, CancellationToken ct = default)
+    {
+        var blockedIds = blocks.Query().Where(b => b.BlockerId == viewerId)
+            .Select(b => b.BlockedId).ToHashSet();
+        var list = requests.Query()
+            .Where(r => r.Status == RequestStatus.Open && r.RequesterId != viewerId
+                && (r.TargetProviderId == null || r.TargetProviderId == viewerId))
+            .OrderByDescending(r => r.CreatedAtUtc).ToList()
+            .Where(r => !blockedIds.Contains(r.RequesterId));
+        if (skillId is not null) list = list.Where(r => r.SkillId == skillId);
+        if (!string.IsNullOrWhiteSpace(city))
+            list = list.Where(r => r.City.Contains(city.Trim(), StringComparison.OrdinalIgnoreCase));
+        var dtos = new List<RequestDto>();
+        foreach (var r in list.Take(100)) dtos.Add(await ToDtoAsync(r, ct));
+        return dtos;
+    }
+
+    public async Task<IReadOnlyList<RequestDto>> ListMineAsync(Guid userId, CancellationToken ct = default)
+    {
+        var list = requests.Query()
+            .Where(r => r.RequesterId == userId || r.ProviderId == userId
+                || r.TargetProviderId == userId)
+            .OrderByDescending(r => r.CreatedAtUtc).ToList();
+        // Also include requests where I made an offer.
+        var offeredIds = offers.Query().Where(o => o.ProviderId == userId)
+            .Select(o => o.RequestId).ToHashSet();
+        var extra = requests.Query().Where(r => offeredIds.Contains(r.Id)).ToList()
+            .Where(r => list.All(x => x.Id != r.Id));
+        var dtos = new List<RequestDto>();
+        foreach (var r in list.Concat(extra).OrderByDescending(r => r.CreatedAtUtc))
+            dtos.Add(await ToDtoAsync(r, ct));
+        return dtos;
+    }
+
+    public async Task<Result<RequestDetailDto>> GetDetailAsync(Guid viewerId, Guid requestId, CancellationToken ct = default)
+    {
+        var request = await requests.GetByIdAsync(requestId, ct);
+        if (request is null || request.Status == RequestStatus.Hidden)
+            return Result<RequestDetailDto>.Failure(ErrorCodes.NotFound, "الطلب غير موجود");
+        var isParty = viewerId == request.RequesterId || viewerId == request.ProviderId;
+        var myOffer = await offers.FirstOrDefaultAsync(
+            o => o.RequestId == requestId && o.ProviderId == viewerId, ct);
+        if (!isParty && myOffer is null && request.Status != RequestStatus.Open)
+            return Result<RequestDetailDto>.Failure(ErrorCodes.Forbidden, "لا يمكنك عرض هذا الطلب");
+
+        var requestOffers = offers.Query().Where(o => o.RequestId == requestId)
+            .OrderByDescending(o => o.CreatedAtUtc).ToList();
+        // Only the requester sees all offers; a provider sees only their own.
+        var visible = viewerId == request.RequesterId
+            ? requestOffers
+            : requestOffers.Where(o => o.ProviderId == viewerId).ToList();
+        var offerDtos = new List<OfferDto>();
+        foreach (var o in visible) offerDtos.Add(await ToOfferDtoAsync(o, ct));
+
+        var canMessage = isParty && request.Status is RequestStatus.InProgress or RequestStatus.Completed;
+        var hasRated = await ratings.AnyAsync(r => r.RequestId == requestId && r.RaterId == viewerId, ct);
+        var canRate = isParty && request.Status == RequestStatus.Completed && !hasRated;
+        return Result<RequestDetailDto>.Success(new RequestDetailDto(
+            await ToDtoAsync(request, ct), offerDtos, canMessage, canRate, hasRated));
+    }
+
+    public async Task<Result<OfferDto>> CreateOfferAsync(
+        Guid providerId, Guid requestId, CreateOfferRequest req, CancellationToken ct = default)
+    {
+        var request = await requests.GetByIdAsync(requestId, ct);
+        if (request is null) return Result<OfferDto>.Failure(ErrorCodes.NotFound, "الطلب غير موجود");
+        if (request.Status != RequestStatus.Open)
+            return Result<OfferDto>.Failure(ErrorCodes.InvalidState, "الطلب لم يعد مفتوحاً للعروض");
+        if (request.RequesterId == providerId)
+            return Result<OfferDto>.Failure(ErrorCodes.Validation, "لا يمكنك تقديم عرض على طلبك");
+        if (request.TargetProviderId is not null && request.TargetProviderId != providerId)
+            return Result<OfferDto>.Failure(ErrorCodes.Forbidden, "هذا الطلب موجّه لمقدّم آخر");
+        if (await IsBlockedEitherWayAsync(providerId, request.RequesterId, ct))
+            return Result<OfferDto>.Failure(ErrorCodes.Blocked, "لا يمكن التواصل مع هذا المستخدم");
+        if (string.IsNullOrWhiteSpace(req.Message))
+            return Result<OfferDto>.Failure(ErrorCodes.Validation, "رسالة العرض مطلوبة");
+        if (ProfanityFilter.ContainsProfanity(req.Message + " " + req.ExchangeTerms))
+            return Result<OfferDto>.Failure(ErrorCodes.Profanity, "النص يحتوي ألفاظاً غير مقبولة");
+        if (await offers.AnyAsync(o => o.RequestId == requestId && o.ProviderId == providerId
+                && o.Status == OfferStatus.Pending, ct))
+            return Result<OfferDto>.Failure(ErrorCodes.Conflict, "لديك عرض قائم على هذا الطلب");
+
+        var offer = new Offer
+        {
+            RequestId = requestId, ProviderId = providerId,
+            Message = req.Message.Trim(), ExchangeTerms = req.ExchangeTerms.Trim(),
+            Status = OfferStatus.Pending, CreatedAtUtc = clock.UtcNow,
+        };
+        await offers.AddAsync(offer, ct);
+        await NotifyAsync(request.RequesterId, NotificationKind.OfferReceived,
+            "عرض جديد على طلبك", request.Title, request.Id, ct);
+        await uow.SaveChangesAsync(ct);
+        return Result<OfferDto>.Success(await ToOfferDtoAsync(offer, ct));
+    }
+
+    public async Task<Result<RequestDto>> AcceptOfferAsync(Guid requesterId, Guid requestId, Guid offerId, CancellationToken ct = default)
+    {
+        var request = await requests.GetByIdAsync(requestId, ct);
+        if (request is null) return Result<RequestDto>.Failure(ErrorCodes.NotFound, "الطلب غير موجود");
+        if (request.RequesterId != requesterId)
+            return Result<RequestDto>.Failure(ErrorCodes.Forbidden, "صاحب الطلب فقط يقبل العروض");
+        if (!request.CanTransitionTo(RequestStatus.InProgress))
+            return Result<RequestDto>.Failure(ErrorCodes.InvalidState, "حالة الطلب لا تسمح بقبول عرض");
+        var offer = await offers.GetByIdAsync(offerId, ct);
+        if (offer is null || offer.RequestId != requestId || offer.Status != OfferStatus.Pending)
+            return Result<RequestDto>.Failure(ErrorCodes.NotFound, "العرض غير موجود أو لم يعد قائماً");
+
+        offer.Status = OfferStatus.Accepted;
+        request.Status = RequestStatus.InProgress;
+        request.AcceptedOfferId = offer.Id;
+        request.ProviderId = offer.ProviderId;
+        var others = offers.Query().Where(o => o.RequestId == requestId
+            && o.Id != offer.Id && o.Status == OfferStatus.Pending).ToList();
+        foreach (var other in others)
+        {
+            other.Status = OfferStatus.Rejected;
+            await NotifyAsync(other.ProviderId, NotificationKind.OfferRejected,
+                "تم اختيار عرض آخر", request.Title, request.Id, ct);
+        }
+        await NotifyAsync(offer.ProviderId, NotificationKind.OfferAccepted,
+            "تم قبول عرضك — يمكنكما التراسل الآن", request.Title, request.Id, ct);
+        await uow.SaveChangesAsync(ct);
+        return Result<RequestDto>.Success(await ToDtoAsync(request, ct));
+    }
+
+    public async Task<Result> RejectOfferAsync(Guid requesterId, Guid requestId, Guid offerId, CancellationToken ct = default)
+    {
+        var request = await requests.GetByIdAsync(requestId, ct);
+        if (request is null || request.RequesterId != requesterId)
+            return Result.Failure(ErrorCodes.Forbidden, "صاحب الطلب فقط يرفض العروض");
+        var offer = await offers.GetByIdAsync(offerId, ct);
+        if (offer is null || offer.RequestId != requestId || offer.Status != OfferStatus.Pending)
+            return Result.Failure(ErrorCodes.NotFound, "العرض غير موجود أو لم يعد قائماً");
+        offer.Status = OfferStatus.Rejected;
+        await NotifyAsync(offer.ProviderId, NotificationKind.OfferRejected,
+            "تم رفض عرضك", request.Title, request.Id, ct);
+        await uow.SaveChangesAsync(ct);
+        return Result.Success();
+    }
+
+    public async Task<Result> WithdrawOfferAsync(Guid providerId, Guid offerId, CancellationToken ct = default)
+    {
+        var offer = await offers.GetByIdAsync(offerId, ct);
+        if (offer is null || offer.ProviderId != providerId)
+            return Result.Failure(ErrorCodes.NotFound, "العرض غير موجود");
+        if (offer.Status != OfferStatus.Pending)
+            return Result.Failure(ErrorCodes.InvalidState, "لا يمكن سحب عرض لم يعد قائماً");
+        offer.Status = OfferStatus.Withdrawn;
+        await uow.SaveChangesAsync(ct);
+        return Result.Success();
+    }
+
+    public async Task<Result<RequestDto>> CompleteAsync(Guid userId, Guid requestId, CancellationToken ct = default)
+    {
+        var request = await requests.GetByIdAsync(requestId, ct);
+        if (request is null) return Result<RequestDto>.Failure(ErrorCodes.NotFound, "الطلب غير موجود");
+        if (userId != request.RequesterId && userId != request.ProviderId)
+            return Result<RequestDto>.Failure(ErrorCodes.Forbidden, "طرفا الطلب فقط ينهيانه");
+        if (!request.CanTransitionTo(RequestStatus.Completed))
+            return Result<RequestDto>.Failure(ErrorCodes.InvalidState, "الطلب ليس قيد التنفيذ");
+        request.Status = RequestStatus.Completed;
+        request.CompletedAtUtc = clock.UtcNow;
+        var other = userId == request.RequesterId ? request.ProviderId : request.RequesterId;
+        if (other is not null)
+            await NotifyAsync(other.Value, NotificationKind.Completed,
+                "اكتمل الطلب — يمكنك التقييم الآن", request.Title, request.Id, ct);
+        await uow.SaveChangesAsync(ct);
+        return Result<RequestDto>.Success(await ToDtoAsync(request, ct));
+    }
+
+    public async Task<Result<RequestDto>> CancelAsync(Guid userId, Guid requestId, string reason, CancellationToken ct = default)
+    {
+        var request = await requests.GetByIdAsync(requestId, ct);
+        if (request is null) return Result<RequestDto>.Failure(ErrorCodes.NotFound, "الطلب غير موجود");
+        var isParty = userId == request.RequesterId || userId == request.ProviderId;
+        if (!isParty) return Result<RequestDto>.Failure(ErrorCodes.Forbidden, "طرفا الطلب فقط يلغيانه");
+        if (request.Status == RequestStatus.InProgress && userId != request.RequesterId)
+            return Result<RequestDto>.Failure(ErrorCodes.Forbidden, "بعد القبول يلغي صاحب الطلب فقط");
+        if (!request.CanTransitionTo(RequestStatus.Cancelled))
+            return Result<RequestDto>.Failure(ErrorCodes.InvalidState, "لا يمكن إلغاء طلب في هذه الحالة");
+        request.Status = RequestStatus.Cancelled;
+        request.CancelledAtUtc = clock.UtcNow;
+        request.CancelReason = reason.Trim();
+        var pending = offers.Query().Where(o => o.RequestId == requestId
+            && o.Status == OfferStatus.Pending).ToList();
+        foreach (var o in pending) o.Status = OfferStatus.Rejected;
+        var other = userId == request.RequesterId ? request.ProviderId : request.RequesterId;
+        if (other is not null)
+            await NotifyAsync(other.Value, NotificationKind.System,
+                "تم إلغاء الطلب", request.Title, request.Id, ct);
+        await uow.SaveChangesAsync(ct);
+        return Result<RequestDto>.Success(await ToDtoAsync(request, ct));
+    }
+
+    // ---------- Messages (after acceptance only) ----------
+
+    public async Task<Result<IReadOnlyList<MessageDto>>> ListMessagesAsync(Guid userId, Guid requestId, CancellationToken ct = default)
+    {
+        var request = await requests.GetByIdAsync(requestId, ct);
+        if (request is null) return Result<IReadOnlyList<MessageDto>>.Failure(ErrorCodes.NotFound, "الطلب غير موجود");
+        if (userId != request.RequesterId && userId != request.ProviderId)
+            return Result<IReadOnlyList<MessageDto>>.Failure(ErrorCodes.Forbidden, "الرسائل بين طرفي الطلب فقط");
+        if (request.Status is not (RequestStatus.InProgress or RequestStatus.Completed))
+            return Result<IReadOnlyList<MessageDto>>.Failure(ErrorCodes.InvalidState,
+                "التراسل يفتح بعد قبول عرض");
+        var list = messages.Query().Where(m => m.RequestId == requestId)
+            .OrderBy(m => m.CreatedAtUtc).ToList();
+        var changed = false;
+        foreach (var m in list.Where(m => m.SenderId != userId && m.ReadAtUtc is null))
+        {
+            m.ReadAtUtc = clock.UtcNow;
+            changed = true;
+        }
+        if (changed) await uow.SaveChangesAsync(ct);
+        var dtos = new List<MessageDto>();
+        foreach (var m in list)
+            dtos.Add(new MessageDto(m.Id, m.RequestId, m.SenderId,
+                await mapping.NameOfAsync(m.SenderId, ct), m.Body, m.CreatedAtUtc,
+                m.SenderId == userId, m.ReadAtUtc));
+        return Result<IReadOnlyList<MessageDto>>.Success(dtos);
+    }
+
+    public async Task<Result<MessageDto>> SendMessageAsync(Guid userId, Guid requestId, string body, CancellationToken ct = default)
+    {
+        var request = await requests.GetByIdAsync(requestId, ct);
+        if (request is null) return Result<MessageDto>.Failure(ErrorCodes.NotFound, "الطلب غير موجود");
+        if (userId != request.RequesterId && userId != request.ProviderId)
+            return Result<MessageDto>.Failure(ErrorCodes.Forbidden, "الرسائل بين طرفي الطلب فقط");
+        if (request.Status is not (RequestStatus.InProgress or RequestStatus.Completed))
+            return Result<MessageDto>.Failure(ErrorCodes.InvalidState, "التراسل يفتح بعد قبول عرض");
+        if (string.IsNullOrWhiteSpace(body) || body.Length > 2000)
+            return Result<MessageDto>.Failure(ErrorCodes.Validation, "نص الرسالة مطلوب وبحد أقصى 2000 حرف");
+        if (ProfanityFilter.ContainsProfanity(body))
+            return Result<MessageDto>.Failure(ErrorCodes.Profanity, "الرسالة تحتوي ألفاظاً غير مقبولة");
+        var other = userId == request.RequesterId ? request.ProviderId!.Value : request.RequesterId;
+        if (await IsBlockedEitherWayAsync(userId, other, ct))
+            return Result<MessageDto>.Failure(ErrorCodes.Blocked, "لا يمكن التواصل مع هذا المستخدم");
+        var message = new Message
+        {
+            RequestId = requestId, SenderId = userId, Body = body.Trim(), CreatedAtUtc = clock.UtcNow,
+        };
+        await messages.AddAsync(message, ct);
+        await NotifyAsync(other, NotificationKind.Message, "رسالة جديدة", request.Title, request.Id, ct);
+        await uow.SaveChangesAsync(ct);
+        return Result<MessageDto>.Success(new MessageDto(message.Id, requestId, userId,
+            await mapping.NameOfAsync(userId, ct), message.Body, message.CreatedAtUtc, true, null));
+    }
+
+    // ---------- Notifications ----------
+
+    public async Task<IReadOnlyList<NotificationDto>> ListNotificationsAsync(Guid userId, CancellationToken ct = default)
+    {
+        await Task.CompletedTask;
+        return notifications.Query().Where(n => n.UserId == userId)
+            .OrderByDescending(n => n.CreatedAtUtc).Take(50).ToList()
+            .Select(n => new NotificationDto(n.Id, n.Kind.ToString(), n.Title, n.Body,
+                n.RelatedRequestId, n.CreatedAtUtc, n.ReadAtUtc is not null)).ToList();
+    }
+
+    public async Task<Result> MarkNotificationsReadAsync(Guid userId, CancellationToken ct = default)
+    {
+        var unread = notifications.Query()
+            .Where(n => n.UserId == userId && n.ReadAtUtc == null).ToList();
+        foreach (var n in unread) n.ReadAtUtc = clock.UtcNow;
+        await uow.SaveChangesAsync(ct);
+        return Result.Success();
+    }
+
+    public async Task NotifyAsync(Guid userId, NotificationKind kind, string title, string body,
+        Guid? requestId, CancellationToken ct = default)
+        => await notifications.AddAsync(new Notification
+        {
+            UserId = userId, Kind = kind, Title = title, Body = body,
+            RelatedRequestId = requestId, CreatedAtUtc = clock.UtcNow,
+        }, ct);
+
+    private async Task<bool> IsBlockedEitherWayAsync(Guid a, Guid b, CancellationToken ct)
+        => await blocks.AnyAsync(x => (x.BlockerId == a && x.BlockedId == b)
+            || (x.BlockerId == b && x.BlockedId == a), ct);
+
+    public async Task<RequestDto> ToDtoAsync(ServiceRequest r, CancellationToken ct = default)
+    {
+        var skill = await skills.GetByIdAsync(r.SkillId, ct);
+        return new RequestDto(r.Id, r.RequesterId, await mapping.NameOfAsync(r.RequesterId, ct),
+            r.TargetProviderId, r.SkillId, skill?.NameAr ?? "—", skill?.NameEn ?? "—",
+            r.Title, r.Description, r.ExchangeOffer, r.City, r.Status.ToString(),
+            r.ProviderId,
+            r.ProviderId is null ? null : await mapping.NameOfAsync(r.ProviderId.Value, ct),
+            offers.Query().Count(o => o.RequestId == r.Id), r.CreatedAtUtc, r.CompletedAtUtc);
+    }
+
+    private async Task<OfferDto> ToOfferDtoAsync(Offer o, CancellationToken ct)
+    {
+        var provider = await users.GetByIdAsync(o.ProviderId, ct);
+        var dto = provider is null ? null : await mapping.ToUserDtoAsync(provider, ct);
+        return new OfferDto(o.Id, o.RequestId, o.ProviderId, provider?.DisplayName ?? "—",
+            provider?.City ?? "", dto?.AverageRating ?? 0, o.Message, o.ExchangeTerms,
+            o.Status.ToString(), o.CreatedAtUtc);
+    }
+}

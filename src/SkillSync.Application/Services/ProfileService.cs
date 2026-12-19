@@ -1,0 +1,134 @@
+using SkillSync.Application.Abstractions;
+using SkillSync.Application.Dtos;
+using SkillSync.Domain.Common;
+using SkillSync.Domain.Entities;
+
+namespace SkillSync.Application.Services;
+
+public sealed class ProfileService(
+    IRepository<User> users,
+    IRepository<Skill> skills,
+    IRepository<UserSkill> userSkills,
+    IRepository<PortfolioItem> portfolio,
+    IRepository<Rating> ratings,
+    IRepository<Block> blocks,
+    IUnitOfWork uow,
+    Mapping mapping)
+{
+    public async Task<IReadOnlyList<SkillDto>> ListSkillsAsync(CancellationToken ct = default)
+    {
+        await Task.CompletedTask;
+        return skills.Query().Where(s => s.IsActive).OrderBy(s => s.Category).ThenBy(s => s.NameAr)
+            .Select(s => new SkillDto(s.Id, s.NameAr, s.NameEn, s.Category)).ToList();
+    }
+
+    public async Task<Result<PublicProfileDto>> GetProfileAsync(Guid viewerId, Guid userId, CancellationToken ct = default)
+    {
+        var user = await users.GetByIdAsync(userId, ct);
+        if (user is null || (user.IsHidden && userId != viewerId))
+            return Result<PublicProfileDto>.Failure(ErrorCodes.NotFound, "الملف غير موجود");
+        var (offered, wanted) = await SkillsOfAsync(userId, ct);
+        var items = portfolio.Query().Where(p => p.UserId == userId)
+            .OrderByDescending(p => p.CreatedAtUtc).ToList()
+            .Select(Mapping.ToPortfolioDto).ToList();
+        var userRatings = ratings.Query().Where(r => r.RateeId == userId && !r.IsHidden)
+            .OrderByDescending(r => r.CreatedAtUtc).Take(20).ToList();
+        var ratingDtos = new List<RatingDto>();
+        foreach (var r in userRatings)
+            ratingDtos.Add(new RatingDto(r.Id, r.RequestId, r.RaterId,
+                await mapping.NameOfAsync(r.RaterId, ct), r.RateeId, r.Stars, r.Comment, r.CreatedAtUtc));
+        var blocked = await blocks.AnyAsync(b => b.BlockerId == viewerId && b.BlockedId == userId, ct);
+        return Result<PublicProfileDto>.Success(new PublicProfileDto(
+            await mapping.ToUserDtoAsync(user, ct), offered, wanted, items, ratingDtos, blocked));
+    }
+
+    public async Task<(List<UserSkillDto> Offered, List<UserSkillDto> Wanted)> SkillsOfAsync(
+        Guid userId, CancellationToken ct = default)
+    {
+        await Task.CompletedTask;
+        var mine = userSkills.Query().Where(us => us.UserId == userId).ToList();
+        var skillMap = skills.Query().ToDictionary(s => s.Id);
+        List<UserSkillDto> Map(SkillDirection d) => mine.Where(m => m.Direction == d)
+            .Where(m => skillMap.ContainsKey(m.SkillId))
+            .Select(m => Mapping.ToUserSkillDto(m, skillMap[m.SkillId])).ToList();
+        return (Map(SkillDirection.Offered), Map(SkillDirection.Wanted));
+    }
+
+    public async Task<Result<UserDto>> UpdateProfileAsync(Guid userId, UpdateProfileRequest req, CancellationToken ct = default)
+    {
+        var user = await users.GetByIdAsync(userId, ct);
+        if (user is null) return Result<UserDto>.Failure(ErrorCodes.NotFound, "المستخدم غير موجود");
+        if (string.IsNullOrWhiteSpace(req.DisplayName) || string.IsNullOrWhiteSpace(req.City))
+            return Result<UserDto>.Failure(ErrorCodes.Validation, "الاسم والمدينة مطلوبان");
+        if (ProfanityFilter.ContainsProfanity(req.DisplayName + " " + req.Bio))
+            return Result<UserDto>.Failure(ErrorCodes.Profanity, "النص يحتوي ألفاظاً غير مقبولة");
+        user.DisplayName = req.DisplayName.Trim();
+        user.City = req.City.Trim();
+        user.Bio = req.Bio.Trim();
+        if (!string.IsNullOrWhiteSpace(req.AvatarColor)) user.AvatarColor = req.AvatarColor.Trim();
+        await uow.SaveChangesAsync(ct);
+        return Result<UserDto>.Success(await mapping.ToUserDtoAsync(user, ct));
+    }
+
+    public async Task<Result<UserSkillDto>> UpsertUserSkillAsync(Guid userId, UpsertUserSkillRequest req, CancellationToken ct = default)
+    {
+        if (!Enum.TryParse<SkillDirection>(req.Direction, true, out var direction)
+            || !Enum.TryParse<SkillLevel>(req.Level, true, out var level))
+            return Result<UserSkillDto>.Failure(ErrorCodes.Validation, "اتجاه أو مستوى المهارة غير صالح");
+        var skill = await skills.GetByIdAsync(req.SkillId, ct);
+        if (skill is null || !skill.IsActive)
+            return Result<UserSkillDto>.Failure(ErrorCodes.NotFound, "المهارة غير موجودة");
+        if (ProfanityFilter.ContainsProfanity(req.Description))
+            return Result<UserSkillDto>.Failure(ErrorCodes.Profanity, "النص يحتوي ألفاظاً غير مقبولة");
+        var existing = await userSkills.FirstOrDefaultAsync(
+            us => us.UserId == userId && us.SkillId == req.SkillId && us.Direction == direction, ct);
+        if (existing is null)
+        {
+            existing = new UserSkill { UserId = userId, SkillId = req.SkillId, Direction = direction };
+            await userSkills.AddAsync(existing, ct);
+        }
+        existing.Level = level;
+        existing.Description = req.Description.Trim();
+        await uow.SaveChangesAsync(ct);
+        return Result<UserSkillDto>.Success(Mapping.ToUserSkillDto(existing, skill));
+    }
+
+    public async Task<Result> RemoveUserSkillAsync(Guid userId, Guid userSkillId, CancellationToken ct = default)
+    {
+        var item = await userSkills.GetByIdAsync(userSkillId, ct);
+        if (item is null || item.UserId != userId)
+            return Result.Failure(ErrorCodes.NotFound, "المهارة غير موجودة في ملفك");
+        userSkills.Remove(item);
+        await uow.SaveChangesAsync(ct);
+        return Result.Success();
+    }
+
+    public async Task<Result<PortfolioItemDto>> AddPortfolioItemAsync(Guid userId, UpsertPortfolioItemRequest req, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(req.Title))
+            return Result<PortfolioItemDto>.Failure(ErrorCodes.Validation, "عنوان العمل مطلوب");
+        if (!IsSafeUrl(req.ImageUrl) || !IsSafeUrl(req.LinkUrl))
+            return Result<PortfolioItemDto>.Failure(ErrorCodes.Validation, "الروابط يجب أن تبدأ بـ https://");
+        var item = new PortfolioItem
+        {
+            UserId = userId, Title = req.Title.Trim(), Description = req.Description.Trim(),
+            ImageUrl = req.ImageUrl.Trim(), LinkUrl = req.LinkUrl.Trim(),
+        };
+        await portfolio.AddAsync(item, ct);
+        await uow.SaveChangesAsync(ct);
+        return Result<PortfolioItemDto>.Success(Mapping.ToPortfolioDto(item));
+    }
+
+    public async Task<Result> RemovePortfolioItemAsync(Guid userId, Guid itemId, CancellationToken ct = default)
+    {
+        var item = await portfolio.GetByIdAsync(itemId, ct);
+        if (item is null || item.UserId != userId)
+            return Result.Failure(ErrorCodes.NotFound, "العمل غير موجود");
+        portfolio.Remove(item);
+        await uow.SaveChangesAsync(ct);
+        return Result.Success();
+    }
+
+    private static bool IsSafeUrl(string url)
+        => string.IsNullOrWhiteSpace(url) || url.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+}
