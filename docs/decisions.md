@@ -1,0 +1,52 @@
+# SkillSync — Settled Decisions
+
+Settled with Rami on 2026-12-18 (approved all nine). This file is the
+discussion record; changes to a decision update this file in the same commit.
+
+1. **Idea** — A skill / micro-service exchange platform. No e-payment at
+   launch; the agreement and exchange happen directly between the parties.
+   Every request states what the requester offers in exchange.
+2. **Roles** — One account is both provider and requester. An admin exists
+   for moderation only. No special role for any profession — design is a
+   skill like any other.
+3. **Profile** — Offered skills (level + description), wanted skills, city,
+   portfolio (images + links), public rating and completed-exchange count.
+4. **Discovery** — Search/filter by skill, city and rating, plus suggested
+   matching: people who offer what you want AND want what you offer score
+   highest (two-way exchange).
+5. **Requests** — A service request (open, or directed to one provider)
+   collects offers. Accepting one offer rejects the rest and moves the
+   request to InProgress; then Completed or Cancelled. States are explicit
+   and closed requests cannot transition further.
+6. **Communication** — Messages between the two parties only after an offer
+   is accepted, plus in-platform notifications (offers, messages, completion,
+   ratings).
+7. **Trust** — Rating/review only after completion, once per direction.
+   Report, block, and admin hide/suspend. Arabic/English profanity filtering
+   on user-visible text.
+8. **Technology** — ASP.NET Clean Architecture (Domain / Application /
+   Infrastructure / Api) + React responsive (Arabic RTL / English),
+   SYSTEM_LOGS database error logging, named-action permissions in JWT `act`
+   claims, Result pattern, tests, CI, rich demo data, real screenshots.
+9. **Not now** — E-payment, contracts/financial escrow, a separate mobile
+   app, AI matching. Matching is rule-based and explainable.
+
+## Security decisions
+
+- Passwords hashed with PBKDF2-SHA256 (210k iterations, per-password salt).
+- JWT with expiry (24h default), issuer/audience validation, one `act`
+  claim per named action; every protected endpoint requires one action.
+- No secrets in the repository. `Jwt:Key` comes from configuration /
+  environment (`Jwt__Key`); the Development file carries a clearly labeled
+  local-only key so first run works. Demo passwords are documented as
+  trial-only.
+- Login returns the same error for unknown user and wrong password.
+- SYSTEM_LOGS never receives request bodies, passwords or tokens.
+- Portfolio links must be `https://`.
+
+## Database
+
+SQLite by default (zero-setup trial), SQL Server by configuration
+(`Database:Provider=SqlServer` + connection string). Schema is created on
+first Development run (`Database:AutoMigrate`) and demo data seeded when
+`Seed:DemoDataEnabled` is on (Development default).
