@@ -1,1 +1,127 @@
-# SkillSync
+# SkillSync ⇄
+
+**Offer a skill, request a skill — exchange without e-payment.**
+
+SkillSync is a skill and micro-service exchange platform: design a logo in
+exchange for a website, teach math in exchange for a UI. Every agreement
+happens directly between the two parties; the platform handles discovery,
+matching, requests, offers, messaging, ratings and moderation.
+
+![Discover](screenshots/02-discover.png)
+
+## What it does
+
+- **One account, both sides** — every user is a provider *and* a requester.
+- **Rich profiles** — offered skills (level + description), wanted skills,
+  city, portfolio with images/links, public rating, completed exchanges.
+- **Discovery** — search and filter by skill, city and rating.
+- **Suggested matching** — people who offer what you want *and* want what
+  you offer rank first: the two-way exchange is the heart of SkillSync.
+
+  ![Suggested matches](screenshots/03-matches.png)
+
+- **Requests & offers** — open a request (or direct it to one provider),
+  compare offers, accept one (the rest are rejected), complete or cancel
+  with explicit states.
+- **Messaging after acceptance** — the thread unlocks only once an offer is
+  accepted, plus in-platform notifications.
+- **Trust** — ratings only after completion (once per direction), reports,
+  blocks, admin hide/suspend, Arabic/English profanity filtering.
+- **Admin moderation** — statistics, reports, user moderation, skill
+  catalog, and the SYSTEM_LOGS error log.
+- **Arabic RTL / English** responsive UI for mobile, tablet and laptop.
+
+![Open requests](screenshots/04-open-requests.png)
+
+## Architecture
+
+Clean Architecture, dependencies pointing inward only:
+
+```
+src/
+  SkillSync.Domain          entities, state machine, Result pattern (no dependencies)
+  SkillSync.Application     services, DTOs, named-action permissions, ports
+  SkillSync.Infrastructure  EF Core (SQLite/SQL Server), PBKDF2, JWT, demo seeder
+  SkillSync.Api             controllers, RequireAction filter, SYSTEM_LOGS middleware
+tests/SkillSync.Tests       xUnit over EF Core InMemory with the real seeder
+web/                        React + TypeScript (Vite), Arabic RTL / English
+docs/decisions.md           the nine settled product decisions
+```
+
+Key patterns:
+
+- **Result pattern** — services return `Result<T>` with stable error codes;
+  controllers map them to HTTP status codes.
+- **Named-action permissions** — roles are bundles of actions
+  (`requests.create`, `admin.viewLogs`, …) carried as JWT `act` claims;
+  every protected endpoint requires exactly one action.
+- **SYSTEM_LOGS** — every unhandled exception and 5xx is written to a
+  database table (never request bodies, passwords or tokens).
+- **Security** — PBKDF2-SHA256 password hashing, JWT with expiry and
+  issuer/audience validation, no secrets in the repo, identical login error
+  for unknown user / wrong password, `https://`-only portfolio links.
+
+## Run it
+
+Prerequisites: .NET 10 SDK, Node 22.
+
+```bash
+# API — http://localhost:5080 (Scalar UI at /scalar/v1 in Development)
+cd src/SkillSync.Api
+dotnet run
+
+# Web — http://localhost:5173 (proxies /api to the API)
+cd web
+npm install
+npm run dev
+```
+
+First Development run creates the SQLite schema and seeds rich demo data
+(24 skills, 12 users + admin, requests in every state, messages, ratings).
+
+### Demo accounts (trial only)
+
+| Account | Password | Notes |
+|---|---|---|
+| `layla.design` | `SkillSync@2026` | Logo/UI designer, Damascus |
+| `omar.dev` | `SkillSync@2026` | Web developer — two-way match with Layla |
+| `sara.tutor` | `SkillSync@2026` | Math/physics tutor, Aleppo |
+| `admin` | `Admin@2026` | Moderation panel + SYSTEM_LOGS |
+
+All demo users share the password `SkillSync@2026`. These are documented
+trial credentials — never use them in production.
+
+## Configuration
+
+| Setting | Default | Notes |
+|---|---|---|
+| `Database:Provider` | `Sqlite` | `SqlServer` switches provider |
+| `ConnectionStrings:SkillSync` | `Data Source=skillsync.db` | |
+| `Jwt:Key` | — (required) | Set via environment `Jwt__Key`, 32+ chars. Development file has a labeled local-only key |
+| `Jwt:ExpiryHours` | `24` | |
+| `Database:AutoMigrate` | `false` (`true` in Development) | Creates schema on startup |
+| `Seed:DemoDataEnabled` | `false` (`true` in Development) | Idempotent demo seed |
+| `Cors:AllowedOrigins` | localhost:5173/3000 | |
+
+## Tests
+
+```bash
+dotnet test tests/SkillSync.Tests
+```
+
+14 tests cover the seeder, auth, permissions, discovery filters, two-way
+matching, the full request → offer → accept → message → complete → rate
+flow, blocks, profanity filtering, moderation and the state machine.
+CI (GitHub Actions) builds and tests backend + frontend on every push/PR.
+
+## Not in launch scope
+
+E-payment, contracts/financial escrow, a separate mobile app, AI matching
+(matching is rule-based and explainable). See
+[docs/decisions.md](docs/decisions.md).
+
+## Screenshots
+
+| Home | Profile | Mobile |
+|---|---|---|
+| ![Home](screenshots/01-home.png) | ![Profile](screenshots/07-profile.png) | ![Mobile](screenshots/08-mobile.png) |

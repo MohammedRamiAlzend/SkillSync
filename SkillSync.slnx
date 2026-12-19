@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SkillSync.Api/SkillSync.Api.csproj" />
+    <Project Path="src/SkillSync.Application/SkillSync.Application.csproj" />
+    <Project Path="src/SkillSync.Domain/SkillSync.Domain.csproj" />
+    <Project Path="src/SkillSync.Infrastructure/SkillSync.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SkillSync.Tests/SkillSync.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,16 @@
+# .NET
+bin/
+obj/
+*.user
+*.db
+*.db-shm
+*.db-wal
+
+# Node / Vite
+node_modules/
+dist/
+
+# Local
+.env
+.DS_Store
+*.tsbuildinfo
