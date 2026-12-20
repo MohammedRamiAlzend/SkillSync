@@ -78,6 +78,15 @@ public sealed class ProfileService(
         var skill = await skills.GetByIdAsync(req.SkillId, ct);
         if (skill is null || !skill.IsActive)
             return Result<UserSkillDto>.Failure(ErrorCodes.NotFound, "المهارة غير موجودة");
+        Currency? priceCurrency = null;
+        if (req.IndicativePrice is not null)
+        {
+            if (direction != SkillDirection.Offered || req.IndicativePrice <= 0
+                || !Enum.TryParse<Currency>(req.PriceCurrency, true, out var parsed))
+                return Result<UserSkillDto>.Failure(ErrorCodes.Validation,
+                    "السعر التقريبي للمهارات المعروضة فقط، ويحتاج مبلغاً موجباً وعملة (ليرة أو دولار)");
+            priceCurrency = parsed;
+        }
         if (ProfanityFilter.ContainsProfanity(req.Description))
             return Result<UserSkillDto>.Failure(ErrorCodes.Profanity, "النص يحتوي ألفاظاً غير مقبولة");
         var existing = await userSkills.FirstOrDefaultAsync(
@@ -89,6 +98,8 @@ public sealed class ProfileService(
         }
         existing.Level = level;
         existing.Description = req.Description.Trim();
+        existing.IndicativePrice = req.IndicativePrice;
+        existing.PriceCurrency = priceCurrency;
         await uow.SaveChangesAsync(ct);
         return Result<UserSkillDto>.Success(Mapping.ToUserSkillDto(existing, skill));
     }

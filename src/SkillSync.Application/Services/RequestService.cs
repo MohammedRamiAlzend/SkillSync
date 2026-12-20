@@ -27,6 +27,26 @@ public sealed class RequestService(
     {
         if (string.IsNullOrWhiteSpace(req.Title) || string.IsNullOrWhiteSpace(req.Description))
             return Result<RequestDto>.Failure(ErrorCodes.Validation, "عنوان الطلب ووصفه مطلوبان");
+        if (!Enum.TryParse<CompensationType>(req.CompensationType, true, out var compensation))
+            return Result<RequestDto>.Failure(ErrorCodes.Validation, "نوع المقابل غير صالح");
+        Currency? budgetCurrency = null;
+        if (compensation == CompensationType.Money)
+        {
+            if (req.BudgetAmount is null or <= 0
+                || !Enum.TryParse<Currency>(req.BudgetCurrency, true, out var parsedBudget))
+                return Result<RequestDto>.Failure(ErrorCodes.Validation,
+                    "الطلب بمقابل مادي يحتاج ميزانية موجبة وعملة (ليرة أو دولار)");
+            budgetCurrency = parsedBudget;
+        }
+        else if (req.BudgetAmount is not null)
+        {
+            if (req.BudgetAmount <= 0
+                || !Enum.TryParse<Currency>(req.BudgetCurrency, true, out var parsedBudget))
+                return Result<RequestDto>.Failure(ErrorCodes.Validation, "الميزانية تحتاج مبلغاً موجباً وعملة");
+            budgetCurrency = parsedBudget;
+        }
+        if (compensation != CompensationType.Money && string.IsNullOrWhiteSpace(req.ExchangeOffer))
+            return Result<RequestDto>.Failure(ErrorCodes.Validation, "اكتب ما تعرضه بالمقابل");
         if (ProfanityFilter.ContainsProfanity(req.Title + " " + req.Description + " " + req.ExchangeOffer))
             return Result<RequestDto>.Failure(ErrorCodes.Profanity, "النص يحتوي ألفاظاً غير مقبولة");
         var skill = await skills.GetByIdAsync(req.SkillId, ct);
@@ -50,6 +70,9 @@ public sealed class RequestService(
             Title = req.Title.Trim(),
             Description = req.Description.Trim(),
             ExchangeOffer = req.ExchangeOffer.Trim(),
+            CompensationType = compensation,
+            BudgetAmount = req.BudgetAmount,
+            BudgetCurrency = budgetCurrency,
             City = req.City.Trim(),
             Status = RequestStatus.Open,
             CreatedAtUtc = clock.UtcNow,
@@ -108,8 +131,10 @@ public sealed class RequestService(
         if (!isParty && myOffer is null && request.Status != RequestStatus.Open)
             return Result<RequestDetailDto>.Failure(ErrorCodes.Forbidden, "لا يمكنك عرض هذا الطلب");
 
-        var requestOffers = offers.Query().Where(o => o.RequestId == requestId)
-            .OrderByDescending(o => o.CreatedAtUtc).ToList();
+        var requestOffers = offers.Query().Where(o => o.RequestId == requestId).ToList()
+            .OrderBy(o => o.Status == OfferStatus.Accepted ? 0 : 1)
+            .ThenBy(o => o.PriceAmount ?? decimal.MaxValue)
+            .ThenByDescending(o => o.CreatedAtUtc).ToList();
         // Only the requester sees all offers; a provider sees only their own.
         var visible = viewerId == request.RequesterId
             ? requestOffers
@@ -137,6 +162,24 @@ public sealed class RequestService(
             return Result<OfferDto>.Failure(ErrorCodes.Forbidden, "هذا الطلب موجّه لمقدّم آخر");
         if (await IsBlockedEitherWayAsync(providerId, request.RequesterId, ct))
             return Result<OfferDto>.Failure(ErrorCodes.Blocked, "لا يمكن التواصل مع هذا المستخدم");
+        if (!Enum.TryParse<CompensationType>(req.CompensationType, true, out var offerCompensation)
+            || offerCompensation == CompensationType.Either)
+            return Result<OfferDto>.Failure(ErrorCodes.Validation, "نوع مقابل العرض غير صالح");
+        if (request.CompensationType == CompensationType.Exchange && offerCompensation != CompensationType.Exchange)
+            return Result<OfferDto>.Failure(ErrorCodes.Validation, "هذا الطلب بمقابل تبادل مهارة فقط");
+        if (request.CompensationType == CompensationType.Money && offerCompensation != CompensationType.Money)
+            return Result<OfferDto>.Failure(ErrorCodes.Validation, "هذا الطلب بمقابل مادي فقط، حدّد سعرك");
+        Currency? priceCurrency = null;
+        if (offerCompensation == CompensationType.Money)
+        {
+            if (req.PriceAmount is null or <= 0
+                || !Enum.TryParse<Currency>(req.PriceCurrency, true, out var parsedPrice))
+                return Result<OfferDto>.Failure(ErrorCodes.Validation,
+                    "العرض المادي يحتاج سعراً موجباً وعملة (ليرة أو دولار)");
+            priceCurrency = parsedPrice;
+        }
+        else if (string.IsNullOrWhiteSpace(req.ExchangeTerms))
+            return Result<OfferDto>.Failure(ErrorCodes.Validation, "اكتب شروط التبادل في عرضك");
         if (string.IsNullOrWhiteSpace(req.Message))
             return Result<OfferDto>.Failure(ErrorCodes.Validation, "رسالة العرض مطلوبة");
         if (ProfanityFilter.ContainsProfanity(req.Message + " " + req.ExchangeTerms))
@@ -149,6 +192,9 @@ public sealed class RequestService(
         {
             RequestId = requestId, ProviderId = providerId,
             Message = req.Message.Trim(), ExchangeTerms = req.ExchangeTerms.Trim(),
+            CompensationType = offerCompensation,
+            PriceAmount = offerCompensation == CompensationType.Money ? req.PriceAmount : null,
+            PriceCurrency = priceCurrency,
             Status = OfferStatus.Pending, CreatedAtUtc = clock.UtcNow,
         };
         await offers.AddAsync(offer, ct);
@@ -174,6 +220,9 @@ public sealed class RequestService(
         request.Status = RequestStatus.InProgress;
         request.AcceptedOfferId = offer.Id;
         request.ProviderId = offer.ProviderId;
+        request.AgreedAmount = offer.PriceAmount;
+        request.AgreedCurrency = offer.PriceCurrency;
+        request.AgreedExchangeTerms = offer.ExchangeTerms;
         var others = offers.Query().Where(o => o.RequestId == requestId
             && o.Id != offer.Id && o.Status == OfferStatus.Pending).ToList();
         foreach (var other in others)
@@ -221,14 +270,35 @@ public sealed class RequestService(
         if (request is null) return Result<RequestDto>.Failure(ErrorCodes.NotFound, "الطلب غير موجود");
         if (userId != request.RequesterId && userId != request.ProviderId)
             return Result<RequestDto>.Failure(ErrorCodes.Forbidden, "طرفا الطلب فقط ينهيانه");
-        if (!request.CanTransitionTo(RequestStatus.Completed))
+        if (request.Status != RequestStatus.InProgress)
             return Result<RequestDto>.Failure(ErrorCodes.InvalidState, "الطلب ليس قيد التنفيذ");
-        request.Status = RequestStatus.Completed;
-        request.CompletedAtUtc = clock.UtcNow;
+        // Both parties confirm receipt: the requester confirms the service,
+        // the provider confirms the agreed compensation (money paid outside
+        // the platform, or the exchange delivered). Completion needs both.
+        if (userId == request.RequesterId)
+        {
+            if (request.RequesterConfirmedAtUtc is not null)
+                return Result<RequestDto>.Failure(ErrorCodes.Conflict, "أكّدت الاستلام من قبل، بانتظار تأكيد الطرف الآخر");
+            request.RequesterConfirmedAtUtc = clock.UtcNow;
+        }
+        else
+        {
+            if (request.ProviderConfirmedAtUtc is not null)
+                return Result<RequestDto>.Failure(ErrorCodes.Conflict, "أكّدت الاستلام من قبل، بانتظار تأكيد الطرف الآخر");
+            request.ProviderConfirmedAtUtc = clock.UtcNow;
+        }
         var other = userId == request.RequesterId ? request.ProviderId : request.RequesterId;
-        if (other is not null)
-            await NotifyAsync(other.Value, NotificationKind.Completed,
-                "اكتمل الطلب — يمكنك التقييم الآن", request.Title, request.Id, ct);
+        if (request.RequesterConfirmedAtUtc is not null && request.ProviderConfirmedAtUtc is not null)
+        {
+            request.Status = RequestStatus.Completed;
+            request.CompletedAtUtc = clock.UtcNow;
+            if (other is not null)
+                await NotifyAsync(other.Value, NotificationKind.Completed,
+                    "اكتمل الطلب بتأكيد الطرفين — يمكنك التقييم الآن", request.Title, request.Id, ct);
+        }
+        else if (other is not null)
+            await NotifyAsync(other.Value, NotificationKind.System,
+                "الطرف الآخر أكّد الاستلام — أكّد من جهتك ليكتمل الطلب", request.Title, request.Id, ct);
         await uow.SaveChangesAsync(ct);
         return Result<RequestDto>.Success(await ToDtoAsync(request, ct));
     }
@@ -351,7 +421,10 @@ public sealed class RequestService(
             r.Title, r.Description, r.ExchangeOffer, r.City, r.Status.ToString(),
             r.ProviderId,
             r.ProviderId is null ? null : await mapping.NameOfAsync(r.ProviderId.Value, ct),
-            offers.Query().Count(o => o.RequestId == r.Id), r.CreatedAtUtc, r.CompletedAtUtc);
+            offers.Query().Count(o => o.RequestId == r.Id), r.CreatedAtUtc, r.CompletedAtUtc,
+            r.CompensationType.ToString(), r.BudgetAmount, r.BudgetCurrency?.ToString(),
+            r.AgreedAmount, r.AgreedCurrency?.ToString(), r.AgreedExchangeTerms,
+            r.RequesterConfirmedAtUtc is not null, r.ProviderConfirmedAtUtc is not null);
     }
 
     private async Task<OfferDto> ToOfferDtoAsync(Offer o, CancellationToken ct)
@@ -360,6 +433,7 @@ public sealed class RequestService(
         var dto = provider is null ? null : await mapping.ToUserDtoAsync(provider, ct);
         return new OfferDto(o.Id, o.RequestId, o.ProviderId, provider?.DisplayName ?? "—",
             provider?.City ?? "", dto?.AverageRating ?? 0, o.Message, o.ExchangeTerms,
-            o.Status.ToString(), o.CreatedAtUtc);
+            o.Status.ToString(), o.CreatedAtUtc, o.CompensationType.ToString(),
+            o.PriceAmount, o.PriceCurrency?.ToString());
     }
 }

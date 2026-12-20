@@ -27,7 +27,7 @@ public sealed class Mapping(
 
     public static UserSkillDto ToUserSkillDto(UserSkill us, Skill skill) => new(
         us.Id, skill.Id, skill.NameAr, skill.NameEn, skill.Category,
-        us.Direction.ToString(), us.Level.ToString(), us.Description);
+        us.Direction.ToString(), us.Level.ToString(), us.Description, us.IndicativePrice, us.PriceCurrency?.ToString());
 
     public static PortfolioItemDto ToPortfolioDto(PortfolioItem p)
         => new(p.Id, p.Title, p.Description, p.ImageUrl, p.LinkUrl);
