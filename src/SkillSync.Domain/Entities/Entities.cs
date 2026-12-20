@@ -5,6 +5,8 @@ public enum SkillLevel { Beginner = 1, Intermediate = 2, Advanced = 3, Expert = 
 public enum RequestStatus { Open = 1, InProgress = 2, Completed = 3, Cancelled = 4, Hidden = 5 }
 public enum OfferStatus { Pending = 1, Accepted = 2, Rejected = 3, Withdrawn = 4 }
 public enum ReportStatus { Open = 1, Reviewed = 2, Dismissed = 3 }
+public enum CompensationType { Exchange = 1, Money = 2, Either = 3 }
+public enum Currency { Syp = 1, Usd = 2 }
 public enum NotificationKind { OfferReceived = 1, OfferAccepted = 2, OfferRejected = 3, Message = 4, Completed = 5, Rating = 6, System = 7 }
 
 public abstract class Entity
@@ -44,6 +46,9 @@ public sealed class UserSkill : Entity
     public SkillDirection Direction { get; set; }
     public SkillLevel Level { get; set; } = SkillLevel.Intermediate;
     public string Description { get; set; } = "";
+    /// <summary>Optional indicative price for an offered skill (decision 2026-12-20).</summary>
+    public decimal? IndicativePrice { get; set; }
+    public Currency? PriceCurrency { get; set; }
 }
 
 public sealed class PortfolioItem : Entity
@@ -66,8 +71,20 @@ public sealed class ServiceRequest : Entity
     public Guid SkillId { get; set; }
     public string Title { get; set; } = "";
     public string Description { get; set; } = "";
-    /// <summary>What the requester offers in exchange (no e-payment at launch).</summary>
+    /// <summary>What the requester offers in exchange, when exchange is accepted.</summary>
     public string ExchangeOffer { get; set; } = "";
+    /// <summary>Exchange, money, or either — settled 2026-12-20. Money is paid
+    /// outside the platform; the platform holds no funds and gives no guarantee.</summary>
+    public CompensationType CompensationType { get; set; } = CompensationType.Exchange;
+    public decimal? BudgetAmount { get; set; }
+    public Currency? BudgetCurrency { get; set; }
+    /// <summary>Agreed terms snapshot from the accepted offer, shown to both parties.</summary>
+    public decimal? AgreedAmount { get; set; }
+    public Currency? AgreedCurrency { get; set; }
+    public string AgreedExchangeTerms { get; set; } = "";
+    /// <summary>Both parties confirm receipt before a request completes.</summary>
+    public DateTime? RequesterConfirmedAtUtc { get; set; }
+    public DateTime? ProviderConfirmedAtUtc { get; set; }
     public string City { get; set; } = "";
     public RequestStatus Status { get; set; } = RequestStatus.Open;
     public Guid? AcceptedOfferId { get; set; }
@@ -94,6 +111,10 @@ public sealed class Offer : Entity
     public Guid ProviderId { get; set; }
     public string Message { get; set; } = "";
     public string ExchangeTerms { get; set; } = "";
+    /// <summary>Exchange or Money (never Either on an offer).</summary>
+    public CompensationType CompensationType { get; set; } = CompensationType.Exchange;
+    public decimal? PriceAmount { get; set; }
+    public Currency? PriceCurrency { get; set; }
     public OfferStatus Status { get; set; } = OfferStatus.Pending;
 }
 
