@@ -411,3 +411,53 @@ h1, h2, h3 { font-family: var(--font-display); color: var(--pine-deep); line-hei
   background: var(--surface, #fffdf8); font-variant-numeric: tabular-nums;
 }
 .paid-note { font-size: .86em; opacity: .82; margin: 6px 0 0; line-height: 1.6; }
+
+/* ---------- customizable portfolio & CV ---------- */
+.profile-editor { display: flex; flex-direction: column; gap: 16px; }
+.profile-custom { display: flex; flex-direction: column; gap: 14px; }
+.profile-cover {
+  width: 100%; height: 180px; object-fit: cover;
+  border-radius: var(--radius-m); border-bottom: 4px solid var(--profile-accent, var(--pine));
+}
+.professional-title {
+  font-family: var(--font-display); font-weight: 600; font-size: 1.05rem;
+  color: var(--profile-accent, var(--pine)); margin: 2px 0;
+}
+.contact-line { font-variant-numeric: tabular-nums; }
+.profile-section h3 {
+  border-bottom: 2px solid var(--profile-accent, var(--pine));
+  padding-bottom: 4px; margin: 6px 0 12px;
+}
+.pin-badge {
+  display: inline-block; margin-inline-start: 8px; padding: 0 8px;
+  background: var(--profile-accent, var(--pine)); color: #fdfcf6;
+  border-radius: 999px; font-size: .78em; font-weight: 600; vertical-align: middle;
+}
+.work-link { display: inline-block; margin-top: 6px; font-weight: 600; color: var(--profile-accent, var(--pine)); }
+.experience-list { display: flex; flex-direction: column; }
+.experience-row { border-inline-start: 3px solid var(--profile-accent, var(--pine)); padding: 6px 14px 12px; }
+.experience-row p { margin: 3px 0; line-height: 1.65; }
+.experience-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.customize-grid { margin-top: 0; }
+.preview-card { border-top: 4px solid var(--brass); }
+.palette { display: flex; gap: 8px; flex-wrap: wrap; }
+.swatch {
+  width: 40px; height: 40px; border-radius: var(--radius-s);
+  border: 2px solid var(--line); cursor: pointer; padding: 0;
+}
+.swatch.on { border-color: var(--brass); outline: 2px solid var(--brass); outline-offset: 2px; }
+.swatch:focus-visible, .chip-toggle:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+.check-row { display: flex; align-items: center; gap: 9px; min-height: 44px; cursor: pointer; line-height: 1.5; }
+.check-row input { width: 20px; height: 20px; accent-color: var(--pine); flex-shrink: 0; }
+.check-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip-toggle { cursor: pointer; border: 1px solid var(--line); background: var(--surface); font: inherit; min-height: 36px; }
+.chip-toggle.on { background: var(--pine); color: #fdfcf6; border-color: var(--pine); }
+.row-tools { display: inline-flex; gap: 5px; flex-wrap: wrap; }
+.work-manage { flex-wrap: wrap; }
+.cv-upload { margin-top: 14px; }
+@media (max-width: 860px) {
+  .profile-cover { height: 120px; }
+  .experience-head { flex-direction: column; gap: 2px; }
+}
+.deadline-line { color: var(--pine, #173f35); font-weight: 600; }
+.deadline-closed { color: #9a3412; font-weight: 600; }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   api, ApiError, getToken, setToken,
   type AdminStatsDto, type AdminUserDto, type DiscoveryCardDto, type MessageDto,
@@ -29,6 +29,12 @@ function CompensationLine({ r, lang, t }: { r: RequestDto; lang: Lang; t: T }) {
       )}
       {r.exchangeOffer && r.compensationType !== 'Money' && (
         <p className="exchange"><b>{t.inExchange}:</b> {r.exchangeOffer}</p>
+      )}
+      {r.status === 'Open' && r.offerDeadlineUtc && (
+        <p className={r.isBiddingOpen ? 'exchange deadline-line' : 'exchange deadline-closed'}>
+          <b>{r.isBiddingOpen ? t.biddingOpenUntil : t.biddingClosed}:</b>{' '}
+          {new Date(r.offerDeadlineUtc).toLocaleString(lang === 'ar' ? 'ar' : 'en')}
+        </p>
       )}
     </>
   );
@@ -474,7 +480,7 @@ function NewRequestModal({ lang, t, skills, target, onClose, onCreated, fail }: 
   target?: { id: string; name: string } | null;
   onClose: () => void; onCreated: (id: string) => void; fail: (e: unknown) => void;
 }) {
-  const [form, setForm] = useState({ skillId: '', title: '', description: '', exchangeOffer: '', city: '', compensationType: 'Exchange', budgetAmount: '', budgetCurrency: 'Syp' });
+  const [form, setForm] = useState({ skillId: '', title: '', description: '', exchangeOffer: '', city: '', compensationType: 'Exchange', budgetAmount: '', budgetCurrency: 'Syp', offerDeadline: '' });
   const set = (k: string, v: string) => setForm({ ...form, [k]: v });
   const submit = async () => {
     try {
@@ -485,6 +491,7 @@ function NewRequestModal({ lang, t, skills, target, onClose, onCreated, fail }: 
         compensationType: form.compensationType,
         budgetAmount: form.budgetAmount ? Number(form.budgetAmount) : null,
         budgetCurrency: form.budgetAmount ? form.budgetCurrency : null,
+        offerDeadlineUtc: form.offerDeadline ? new Date(form.offerDeadline).toISOString() : null,
       });
       onCreated(created.id);
     } catch (e) { fail(e); }
@@ -531,6 +538,11 @@ function NewRequestModal({ lang, t, skills, target, onClose, onCreated, fail }: 
         )}
         {form.compensationType !== 'Exchange' && <p className="paid-note">{t.paidOutside}</p>}
         <Field label={t.city}><input value={form.city} onChange={(e) => set('city', e.target.value)} /></Field>
+        <Field label={t.offerDeadline}>
+          <input type="datetime-local" value={form.offerDeadline}
+            onChange={(e) => set('offerDeadline', e.target.value)} />
+        </Field>
+        <p className="paid-note">{t.sealedOffersNote}</p>
         <button className="primary-btn" onClick={submit}>{t.create}</button>
       </div>
     </Modal>
@@ -565,6 +577,151 @@ function MyRequests({ lang, t, skills, fail, notify, openRequest }: {
   );
 }
 
+const SECTION_KEYS = ['about', 'skills', 'portfolio', 'experience', 'ratings'];
+const PALETTE = ['#173f35', '#0e2c24', '#a97a24', '#7c2d12', '#1e3a5f', '#5b21b6', '#9d174d', '#334155'];
+
+function sectionLabel(key: string, t: T): string {
+  return ({
+    about: t.sectionAbout, skills: t.sectionSkills, portfolio: t.sectionPortfolio,
+    experience: t.sectionExperience, ratings: t.sectionRatings,
+  } as Record<string, string>)[key] ?? key;
+}
+
+/// The public profile as customers see it — section order, hidden sections,
+/// accent colour and cover come from the owner's customization. Also used as
+/// the live preview inside the editor (draft overrides the saved layout).
+function ProfileSections({ profile, lang, t, fail, draft }: {
+  profile: PublicProfileDto; lang: Lang; t: T; fail: (e: unknown) => void;
+  draft?: { order: string[]; hidden: string[]; accent: string; cover: string; title: string };
+}) {
+  const u = profile.user;
+  const layout = profile.layout;
+  const order = draft?.order ?? layout?.sectionOrder ?? SECTION_KEYS;
+  const hidden = draft?.hidden ?? layout?.hiddenSections ?? [];
+  const accent = draft?.accent ?? layout?.accentColor ?? u.accentColor;
+  const cover = draft?.cover ?? layout?.coverImageUrl ?? u.coverImageUrl;
+  const title = draft?.title ?? u.professionalTitle;
+
+  const sections: Record<string, React.ReactNode> = {
+    about: u.bio ? (
+      <div key="about" className="profile-section">
+        <h3>{t.sectionAbout}</h3>
+        <p className="bio">{u.bio}</p>
+      </div>
+    ) : null,
+    skills: (
+      <div key="skills" className="profile-section">
+        <h3>{t.sectionSkills}</h3>
+        <div className="skill-rows">
+          <div><span className="row-label">{t.offers}</span>
+            <SkillChips skills={profile.offered} lang={lang} tone="offer" /></div>
+          <div><span className="row-label">{t.wants}</span>
+            <SkillChips skills={profile.wanted} lang={lang} tone="want" /></div>
+        </div>
+        {profile.offered.some((s) => s.description || s.indicativePrice !== null) && (
+          <ul className="offered-details">
+            {profile.offered.filter((s) => s.description || s.indicativePrice !== null).map((s) => (
+              <li key={s.id}><b>{lang === 'ar' ? s.nameAr : s.nameEn}</b>
+                {s.description && <> — {s.description}</>}
+                {s.indicativePrice !== null && (
+                  <span className="price-tag">{t.fromPrice} {money(s.indicativePrice, s.priceCurrency, lang, t)}</span>
+                )}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+    ),
+    portfolio: profile.portfolio.length > 0 ? (
+      <div key="portfolio" className="profile-section">
+        <h3>{t.portfolio}</h3>
+        <div className="portfolio-grid">
+          {profile.portfolio.map((p) => (
+            <figure key={p.id} className="work">
+              {p.imageUrl && <img src={p.imageUrl} alt={p.title} loading="lazy" />}
+              <figcaption>
+                <div>
+                  <b>{p.title}</b>
+                  {p.isPinned && <span className="pin-badge">{t.pinned}</span>}
+                  <p className="muted small">{p.description}</p>
+                  {p.relatedSkillNames.length > 0 && (
+                    <div className="chips">
+                      {p.relatedSkillNames.map((n) => <span key={n} className="chip chip-offer">{n}</span>)}
+                    </div>
+                  )}
+                  {p.linkUrl && (
+                    <a className="work-link" href={p.linkUrl} target="_blank" rel="noreferrer">{t.viewWork}</a>
+                  )}
+                </div>
+              </figcaption>
+            </figure>
+          ))}
+        </div>
+      </div>
+    ) : null,
+    experience: (profile.experiences?.length ?? 0) > 0 ? (
+      <div key="experience" className="profile-section">
+        <h3>{t.experience}</h3>
+        <div className="experience-list">
+          {profile.experiences.map((e) => (
+            <div key={e.id} className="experience-row">
+              <div className="experience-head">
+                <b>{e.title}</b>
+                <span className="muted small" dir="ltr">
+                  {e.startYearMonth} – {e.isCurrent ? t.present : e.endYearMonth}
+                </span>
+              </div>
+              <p className="muted small">{e.organization}{e.location ? ` · ${e.location}` : ''}</p>
+              {e.description && <p>{e.description}</p>}
+            </div>
+          ))}
+        </div>
+      </div>
+    ) : null,
+    ratings: profile.ratings.length > 0 ? (
+      <div key="ratings" className="profile-section">
+        <h3>{t.ratings}</h3>
+        <div className="list">
+          {profile.ratings.map((r) => (
+            <div key={r.id} className="rating-row">
+              <Stars value={r.stars} /> <b>{r.raterName}</b>
+              <p>{r.comment}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    ) : null,
+  };
+
+  return (
+    <div className="profile-custom" style={{ ['--profile-accent' as string]: accent }}>
+      {cover && <img className="profile-cover" src={cover} alt="" loading="lazy" />}
+      <div className="person-head big">
+        <Avatar user={u} size={84} />
+        <div>
+          <h2>{u.displayName}</h2>
+          {title && <p className="professional-title">{title}</p>}
+          <p className="muted">{u.city} · @{u.username}</p>
+          <Stars value={u.averageRating} />
+          <span className="muted small"> ({u.ratingsCount} {t.ratings} · {u.completedCount} {t.completed})</span>
+          {(u.email || u.phone) && (
+            <p className="muted small contact-line" dir="auto">
+              {[u.email, u.phone].filter(Boolean).join(' · ')}
+            </p>
+          )}
+        </div>
+      </div>
+      {u.hasUploadedCv && (
+        <div className="actions-row">
+          <button className="ghost-btn" onClick={() => api.downloadUploadedCv(u.id).catch(fail)}>
+            {t.downloadCv} (PDF)
+          </button>
+        </div>
+      )}
+      {order.filter((k) => !hidden.includes(k)).map((k) => sections[k])}
+    </div>
+  );
+}
+
 function PublicProfile({ lang, t, skills, userId, me, fail, notify, openRequest }: {
   lang: Lang; t: T; skills: SkillDto[]; userId: string; me: UserDto;
   fail: (e: unknown) => void; notify: (m: string) => void;
@@ -581,59 +738,7 @@ function PublicProfile({ lang, t, skills, userId, me, fail, notify, openRequest 
   const isMe = u.id === me.id;
   return (
     <section className="card profile-page">
-      <div className="person-head big">
-        <Avatar user={u} size={84} />
-        <div>
-          <h2>{u.displayName}</h2>
-          <p className="muted">{u.city} · @{u.username}</p>
-          <Stars value={u.averageRating} />
-          <span className="muted small"> ({u.ratingsCount} {t.ratings} · {u.completedCount} {t.completed})</span>
-          <p className="bio">{u.bio}</p>
-        </div>
-      </div>
-      <div className="skill-rows">
-        <div><span className="row-label">{t.offers}</span>
-          <SkillChips skills={profile.offered} lang={lang} tone="offer" /></div>
-        <div><span className="row-label">{t.wants}</span>
-          <SkillChips skills={profile.wanted} lang={lang} tone="want" /></div>
-      </div>
-      {profile.offered.some((s) => s.description || s.indicativePrice !== null) && (
-        <ul className="offered-details">
-          {profile.offered.filter((s) => s.description || s.indicativePrice !== null).map((s) => (
-            <li key={s.id}><b>{lang === 'ar' ? s.nameAr : s.nameEn}</b>
-              {s.description && <> — {s.description}</>}
-              {s.indicativePrice !== null && (
-                <span className="price-tag">{t.fromPrice} {money(s.indicativePrice, s.priceCurrency, lang, t)}</span>
-              )}</li>
-          ))}
-        </ul>
-      )}
-      {profile.portfolio.length > 0 && (
-        <>
-          <h3>{t.portfolio}</h3>
-          <div className="portfolio-grid">
-            {profile.portfolio.map((p) => (
-              <figure key={p.id} className="work">
-                {p.imageUrl && <img src={p.imageUrl} alt={p.title} loading="lazy" />}
-                <figcaption><b>{p.title}</b><p className="muted small">{p.description}</p></figcaption>
-              </figure>
-            ))}
-          </div>
-        </>
-      )}
-      {profile.ratings.length > 0 && (
-        <>
-          <h3>{t.ratings}</h3>
-          <div className="list">
-            {profile.ratings.map((r) => (
-              <div key={r.id} className="rating-row">
-                <Stars value={r.stars} /> <b>{r.raterName}</b>
-                <p>{r.comment}</p>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
+      <ProfileSections profile={profile} lang={lang} t={t} fail={fail} />
       {!isMe && (
         <div className="actions-row">
           <button className="primary-btn" onClick={() => setRequesting(true)}>{t.requestService}</button>
@@ -682,151 +787,451 @@ function MyProfile({ lang, t, skills, me, fail, notify, onUserChange }: {
   const [profile, setProfile] = useState<PublicProfileDto | null>(null);
   const [form, setForm] = useState({ displayName: me.displayName, city: me.city, bio: me.bio, avatarColor: me.avatarColor });
   const [skillForm, setSkillForm] = useState({ skillId: '', direction: 'Offered', level: 'Intermediate', description: '', indicativePrice: '', priceCurrency: 'Syp' });
-  const [workForm, setWorkForm] = useState({ title: '', description: '', imageUrl: '', linkUrl: '' });
-  const load = useCallback(() => { api.profile(me.id).then(setProfile).catch(fail); }, [me.id, fail]);
+  const [workForm, setWorkForm] = useState<{ id: string; title: string; description: string; imageUrl: string; linkUrl: string; relatedSkillIds: string[]; isPinned: boolean }>(
+    { id: '', title: '', description: '', imageUrl: '', linkUrl: '', relatedSkillIds: [], isPinned: false });
+  const [expForm, setExpForm] = useState({ id: '', title: '', organization: '', location: '', startYearMonth: '', endYearMonth: '', isCurrent: false, description: '' });
+  const [layout, setLayout] = useState<{ order: string[]; hidden: string[]; accent: string; cover: string; title: string; phone: string; showEmail: boolean; showPhone: boolean } | null>(null);
+  const load = useCallback(() => {
+    api.profile(me.id).then((p) => {
+      setProfile(p);
+      setLayout((prev) => prev ?? {
+        order: p.layout?.sectionOrder ?? SECTION_KEYS,
+        hidden: p.layout?.hiddenSections ?? [],
+        accent: p.layout?.accentColor ?? p.user.accentColor,
+        cover: p.layout?.coverImageUrl ?? p.user.coverImageUrl,
+        title: p.user.professionalTitle, phone: p.user.phone,
+        showEmail: p.user.showEmail, showPhone: p.user.showPhone,
+      });
+    }).catch(fail);
+  }, [me.id, fail]);
   useEffect(() => { load(); }, [load]);
 
-  return (
-    <section className="two-col">
-      <div className="card">
-        <h2 className="page-title">{t.editProfile}</h2>
-        <div className="form">
-          <Field label={t.displayName}>
-            <input value={form.displayName} onChange={(e) => setForm({ ...form, displayName: e.target.value })} />
-          </Field>
-          <Field label={t.city}>
-            <input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
-          </Field>
-          <Field label={t.bio}>
-            <textarea rows={3} value={form.bio} onChange={(e) => setForm({ ...form, bio: e.target.value })} />
-          </Field>
-          <Field label={t.avatarColor}>
-            <input type="color" value={form.avatarColor}
-              onChange={(e) => setForm({ ...form, avatarColor: e.target.value })} />
-          </Field>
-          <button className="primary-btn" onClick={async () => {
-            try { onUserChange(await api.updateProfile(form)); notify(t.success); }
-            catch (e) { fail(e); }
-          }}>{t.save}</button>
-        </div>
+  const moveSection = (key: string, dir: -1 | 1) => {
+    if (!layout) return;
+    const order = [...layout.order];
+    const i = order.indexOf(key);
+    const j = i + dir;
+    if (j < 0 || j >= order.length) return;
+    [order[i], order[j]] = [order[j], order[i]];
+    setLayout({ ...layout, order });
+  };
+  const moveItem = async (kind: 'portfolio' | 'experience', ids: string[], index: number, dir: -1 | 1) => {
+    const next = [...ids];
+    const j = index + dir;
+    if (j < 0 || j >= next.length) return;
+    [next[index], next[j]] = [next[j], next[index]];
+    try {
+      if (kind === 'portfolio') await api.reorderPortfolio(next);
+      else await api.reorderExperiences(next);
+      load();
+    } catch (e) { fail(e); }
+  };
+  const publicLink = `${window.location.origin}/p/${me.publicSlug || me.username}`;
 
-        <h3>{t.addSkill}</h3>
-        <div className="form">
-          <Field label={t.skill}>
-            <select value={skillForm.skillId}
-              onChange={(e) => setSkillForm({ ...skillForm, skillId: e.target.value })}>
-              <option value="">—</option>
-              {skills.map((s) => (
-                <option key={s.id} value={s.id}>{lang === 'ar' ? s.nameAr : s.nameEn}</option>
-              ))}
-            </select>
-          </Field>
-          <div className="inline-fields">
-            <Field label={t.direction}>
-              <select value={skillForm.direction}
-                onChange={(e) => setSkillForm({ ...skillForm, direction: e.target.value })}>
-                <option value="Offered">{t.offered}</option>
-                <option value="Wanted">{t.wanted}</option>
-              </select>
+  return (
+    <section className="profile-editor">
+      <div className="two-col">
+        <div className="card">
+          <h2 className="page-title">{t.editProfile}</h2>
+          <div className="form">
+            <Field label={t.displayName}>
+              <input value={form.displayName} onChange={(e) => setForm({ ...form, displayName: e.target.value })} />
             </Field>
-            <Field label={t.level}>
-              <select value={skillForm.level}
-                onChange={(e) => setSkillForm({ ...skillForm, level: e.target.value })}>
-                <option value="Beginner">{t.beginner}</option>
-                <option value="Intermediate">{t.intermediate}</option>
-                <option value="Advanced">{t.advanced}</option>
-                <option value="Expert">{t.expert}</option>
-              </select>
+            <Field label={t.city}>
+              <input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
             </Field>
+            <Field label={t.bio}>
+              <textarea rows={3} value={form.bio} onChange={(e) => setForm({ ...form, bio: e.target.value })} />
+            </Field>
+            <Field label={t.avatarColor}>
+              <input type="color" value={form.avatarColor}
+                onChange={(e) => setForm({ ...form, avatarColor: e.target.value })} />
+            </Field>
+            <button className="primary-btn" onClick={async () => {
+              try { onUserChange(await api.updateProfile(form)); notify(t.success); load(); }
+              catch (e) { fail(e); }
+            }}>{t.save}</button>
           </div>
-          <Field label={t.description}>
-            <input value={skillForm.description}
-              onChange={(e) => setSkillForm({ ...skillForm, description: e.target.value })} />
-          </Field>
-          {skillForm.direction === 'Offered' && (
+
+          <h3>{t.addSkill}</h3>
+          <div className="form">
+            <Field label={t.skill}>
+              <select value={skillForm.skillId}
+                onChange={(e) => setSkillForm({ ...skillForm, skillId: e.target.value })}>
+                <option value="">—</option>
+                {skills.map((s) => (
+                  <option key={s.id} value={s.id}>{lang === 'ar' ? s.nameAr : s.nameEn}</option>
+                ))}
+              </select>
+            </Field>
             <div className="inline-fields">
-              <Field label={t.indicativePrice}>
-                <input type="number" min="0" inputMode="numeric" value={skillForm.indicativePrice}
-                  placeholder={t.priceOptionalHint}
-                  onChange={(e) => setSkillForm({ ...skillForm, indicativePrice: e.target.value })} />
+              <Field label={t.direction}>
+                <select value={skillForm.direction}
+                  onChange={(e) => setSkillForm({ ...skillForm, direction: e.target.value })}>
+                  <option value="Offered">{t.offered}</option>
+                  <option value="Wanted">{t.wanted}</option>
+                </select>
               </Field>
-              <Field label={t.currency}>
-                <select value={skillForm.priceCurrency}
-                  onChange={(e) => setSkillForm({ ...skillForm, priceCurrency: e.target.value })}>
-                  <option value="Syp">{t.syp}</option>
-                  <option value="Usd">{t.usd}</option>
+              <Field label={t.level}>
+                <select value={skillForm.level}
+                  onChange={(e) => setSkillForm({ ...skillForm, level: e.target.value })}>
+                  <option value="Beginner">{t.beginner}</option>
+                  <option value="Intermediate">{t.intermediate}</option>
+                  <option value="Advanced">{t.advanced}</option>
+                  <option value="Expert">{t.expert}</option>
                 </select>
               </Field>
             </div>
-          )}
-          <button className="primary-btn" onClick={async () => {
-            try {
-              await api.upsertSkill({
-                skillId: skillForm.skillId || skills[0]?.id, direction: skillForm.direction,
-                level: skillForm.level, description: skillForm.description,
-                indicativePrice: skillForm.direction === 'Offered' && skillForm.indicativePrice
-                  ? Number(skillForm.indicativePrice) : null,
-                priceCurrency: skillForm.direction === 'Offered' && skillForm.indicativePrice
-                  ? skillForm.priceCurrency : null,
-              });
-              notify(t.success); load();
-            } catch (e) { fail(e); }
-          }}>{t.add}</button>
-        </div>
-
-        <h3>{t.addWork}</h3>
-        <div className="form">
-          <Field label={t.workTitle}>
-            <input value={workForm.title} onChange={(e) => setWorkForm({ ...workForm, title: e.target.value })} />
-          </Field>
-          <Field label={t.description}>
-            <input value={workForm.description} onChange={(e) => setWorkForm({ ...workForm, description: e.target.value })} />
-          </Field>
-          <Field label={t.imageUrl}>
-            <input value={workForm.imageUrl} dir="ltr" onChange={(e) => setWorkForm({ ...workForm, imageUrl: e.target.value })} />
-          </Field>
-          <Field label={t.linkUrl}>
-            <input value={workForm.linkUrl} dir="ltr" onChange={(e) => setWorkForm({ ...workForm, linkUrl: e.target.value })} />
-          </Field>
-          <button className="primary-btn" onClick={async () => {
-            try { await api.addPortfolio(workForm); notify(t.success); load(); }
-            catch (e) { fail(e); }
-          }}>{t.add}</button>
-        </div>
-      </div>
-
-      <div className="card">
-        <h2 className="page-title">{t.mySkills}</h2>
-        {!profile ? <p className="muted">{t.loading}</p> : (
-          <>
-            {[...profile.offered, ...profile.wanted].map((s) => (
-              <div key={s.id} className="manage-row">
-                <span className={`chip chip-${s.direction === 'Offered' ? 'offer' : 'want'}`}>
-                  {s.direction === 'Offered' ? t.offers : t.wants}: {lang === 'ar' ? s.nameAr : s.nameEn}
-                  {s.indicativePrice !== null && <> · {money(s.indicativePrice, s.priceCurrency, lang, t)}</>}
-                </span>
-                <button className="ghost-btn small" onClick={async () => {
-                  try { await api.removeSkill(s.id); load(); } catch (e) { fail(e); }
-                }} aria-label={t.remove}>×</button>
+            <Field label={t.description}>
+              <input value={skillForm.description}
+                onChange={(e) => setSkillForm({ ...skillForm, description: e.target.value })} />
+            </Field>
+            {skillForm.direction === 'Offered' && (
+              <div className="inline-fields">
+                <Field label={t.indicativePrice}>
+                  <input type="number" min="0" inputMode="numeric" value={skillForm.indicativePrice}
+                    placeholder={t.priceOptionalHint}
+                    onChange={(e) => setSkillForm({ ...skillForm, indicativePrice: e.target.value })} />
+                </Field>
+                <Field label={t.currency}>
+                  <select value={skillForm.priceCurrency}
+                    onChange={(e) => setSkillForm({ ...skillForm, priceCurrency: e.target.value })}>
+                    <option value="Syp">{t.syp}</option>
+                    <option value="Usd">{t.usd}</option>
+                  </select>
+                </Field>
               </div>
-            ))}
-            <h3>{t.portfolio}</h3>
-            <div className="portfolio-grid">
-              {profile.portfolio.map((p) => (
-                <figure key={p.id} className="work">
-                  {p.imageUrl && <img src={p.imageUrl} alt={p.title} loading="lazy" />}
-                  <figcaption>
+            )}
+            <button className="primary-btn" onClick={async () => {
+              try {
+                await api.upsertSkill({
+                  skillId: skillForm.skillId || skills[0]?.id, direction: skillForm.direction,
+                  level: skillForm.level, description: skillForm.description,
+                  indicativePrice: skillForm.direction === 'Offered' && skillForm.indicativePrice
+                    ? Number(skillForm.indicativePrice) : null,
+                  priceCurrency: skillForm.direction === 'Offered' && skillForm.indicativePrice
+                    ? skillForm.priceCurrency : null,
+                });
+                notify(t.success); load();
+              } catch (e) { fail(e); }
+            }}>{t.add}</button>
+          </div>
+
+          <h3>{workForm.id ? t.edit : t.addWork}</h3>
+          <div className="form">
+            <Field label={t.workTitle}>
+              <input value={workForm.title} onChange={(e) => setWorkForm({ ...workForm, title: e.target.value })} />
+            </Field>
+            <Field label={t.description}>
+              <input value={workForm.description} onChange={(e) => setWorkForm({ ...workForm, description: e.target.value })} />
+            </Field>
+            <Field label={t.imageUrl}>
+              <input value={workForm.imageUrl} dir="ltr" onChange={(e) => setWorkForm({ ...workForm, imageUrl: e.target.value })} />
+            </Field>
+            <Field label={t.linkUrl}>
+              <input value={workForm.linkUrl} dir="ltr" onChange={(e) => setWorkForm({ ...workForm, linkUrl: e.target.value })} />
+            </Field>
+            <Field label={t.relatedSkills}>
+              <div className="check-chips">
+                {skills.map((s) => {
+                  const on = workForm.relatedSkillIds.includes(s.id);
+                  return (
+                    <button key={s.id} type="button" className={`chip chip-toggle${on ? ' on' : ''}`}
+                      onClick={() => setWorkForm({
+                        ...workForm,
+                        relatedSkillIds: on
+                          ? workForm.relatedSkillIds.filter((id) => id !== s.id)
+                          : [...workForm.relatedSkillIds, s.id].slice(0, 5),
+                      })}>
+                      {lang === 'ar' ? s.nameAr : s.nameEn}
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
+            <label className="check-row">
+              <input type="checkbox" checked={workForm.isPinned}
+                onChange={(e) => setWorkForm({ ...workForm, isPinned: e.target.checked })} />
+              {t.pinWork} — {t.maxPinnedHint}
+            </label>
+            <div className="actions-row">
+              <button className="primary-btn" onClick={async () => {
+                try {
+                  const body = {
+                    title: workForm.title, description: workForm.description,
+                    imageUrl: workForm.imageUrl, linkUrl: workForm.linkUrl,
+                    relatedSkillIds: workForm.relatedSkillIds, isPinned: workForm.isPinned,
+                  };
+                  if (workForm.id) await api.updatePortfolio(workForm.id, body);
+                  else await api.addPortfolio(body);
+                  setWorkForm({ id: '', title: '', description: '', imageUrl: '', linkUrl: '', relatedSkillIds: [], isPinned: false });
+                  notify(t.success); load();
+                } catch (e) { fail(e); }
+              }}>{workForm.id ? t.save : t.add}</button>
+              {workForm.id && (
+                <button className="ghost-btn" onClick={() =>
+                  setWorkForm({ id: '', title: '', description: '', imageUrl: '', linkUrl: '', relatedSkillIds: [], isPinned: false })}>
+                  {t.cancel}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <h3>{expForm.id ? t.edit : t.addExperience}</h3>
+          <div className="form">
+            <div className="inline-fields">
+              <Field label={t.jobTitle}>
+                <input value={expForm.title} onChange={(e) => setExpForm({ ...expForm, title: e.target.value })} />
+              </Field>
+              <Field label={t.organization}>
+                <input value={expForm.organization} onChange={(e) => setExpForm({ ...expForm, organization: e.target.value })} />
+              </Field>
+            </div>
+            <Field label={t.location}>
+              <input value={expForm.location} onChange={(e) => setExpForm({ ...expForm, location: e.target.value })} />
+            </Field>
+            <div className="inline-fields">
+              <Field label={t.startMonth}>
+                <input value={expForm.startYearMonth} dir="ltr" placeholder="2021-01"
+                  onChange={(e) => setExpForm({ ...expForm, startYearMonth: e.target.value })} />
+              </Field>
+              <Field label={t.endMonth}>
+                <input value={expForm.endYearMonth} dir="ltr" placeholder="2024-06" disabled={expForm.isCurrent}
+                  onChange={(e) => setExpForm({ ...expForm, endYearMonth: e.target.value })} />
+              </Field>
+            </div>
+            <label className="check-row">
+              <input type="checkbox" checked={expForm.isCurrent}
+                onChange={(e) => setExpForm({ ...expForm, isCurrent: e.target.checked })} />
+              {t.currentJob}
+            </label>
+            <Field label={t.description}>
+              <textarea rows={2} value={expForm.description}
+                onChange={(e) => setExpForm({ ...expForm, description: e.target.value })} />
+            </Field>
+            <div className="actions-row">
+              <button className="primary-btn" onClick={async () => {
+                try {
+                  const body = {
+                    title: expForm.title, organization: expForm.organization, location: expForm.location,
+                    startYearMonth: expForm.startYearMonth, endYearMonth: expForm.endYearMonth,
+                    isCurrent: expForm.isCurrent, description: expForm.description,
+                  };
+                  if (expForm.id) await api.updateExperience(expForm.id, body);
+                  else await api.addExperience(body);
+                  setExpForm({ id: '', title: '', organization: '', location: '', startYearMonth: '', endYearMonth: '', isCurrent: false, description: '' });
+                  notify(t.success); load();
+                } catch (e) { fail(e); }
+              }}>{expForm.id ? t.save : t.add}</button>
+              {expForm.id && (
+                <button className="ghost-btn" onClick={() =>
+                  setExpForm({ id: '', title: '', organization: '', location: '', startYearMonth: '', endYearMonth: '', isCurrent: false, description: '' })}>
+                  {t.cancel}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="card">
+          <h2 className="page-title">{t.mySkills}</h2>
+          {!profile ? <p className="muted">{t.loading}</p> : (
+            <>
+              {[...profile.offered, ...profile.wanted].map((s) => (
+                <div key={s.id} className="manage-row">
+                  <span className={`chip chip-${s.direction === 'Offered' ? 'offer' : 'want'}`}>
+                    {s.direction === 'Offered' ? t.offers : t.wants}: {lang === 'ar' ? s.nameAr : s.nameEn}
+                    {s.indicativePrice !== null && <> · {money(s.indicativePrice, s.priceCurrency, lang, t)}</>}
+                  </span>
+                  <button className="ghost-btn small" onClick={async () => {
+                    try { await api.removeSkill(s.id); load(); } catch (e) { fail(e); }
+                  }} aria-label={t.remove}>×</button>
+                </div>
+              ))}
+              <h3>{t.portfolio}</h3>
+              {profile.portfolio.map((p, i) => (
+                <div key={p.id} className="manage-row work-manage">
+                  <span>
                     <b>{p.title}</b>
+                    {p.isPinned && <span className="pin-badge">{t.pinned}</span>}
+                    {p.relatedSkillNames.length > 0 && (
+                      <span className="muted small"> · {p.relatedSkillNames.join('، ')}</span>
+                    )}
+                  </span>
+                  <span className="row-tools">
+                    <button className="ghost-btn small" aria-label={t.moveUp}
+                      onClick={() => moveItem('portfolio', profile.portfolio.map((x) => x.id), i, -1)}>↑</button>
+                    <button className="ghost-btn small" aria-label={t.moveDown}
+                      onClick={() => moveItem('portfolio', profile.portfolio.map((x) => x.id), i, 1)}>↓</button>
+                    <button className="ghost-btn small" onClick={async () => {
+                      try { await api.pinPortfolio(p.id, !p.isPinned); load(); } catch (e) { fail(e); }
+                    }}>{p.isPinned ? t.unpinWork : t.pinWork}</button>
+                    <button className="ghost-btn small" onClick={() => setWorkForm({
+                      id: p.id, title: p.title, description: p.description, imageUrl: p.imageUrl,
+                      linkUrl: p.linkUrl, relatedSkillIds: p.relatedSkillIds, isPinned: p.isPinned,
+                    })}>{t.edit}</button>
                     <button className="ghost-btn small" onClick={async () => {
                       try { await api.removePortfolio(p.id); load(); } catch (e) { fail(e); }
                     }} aria-label={t.remove}>×</button>
-                  </figcaption>
-                </figure>
+                  </span>
+                </div>
               ))}
-            </div>
-          </>
-        )}
+              <h3>{t.experience}</h3>
+              {(profile.experiences ?? []).map((e, i) => (
+                <div key={e.id} className="manage-row work-manage">
+                  <span><b>{e.title}</b> <span className="muted small">— {e.organization}</span></span>
+                  <span className="row-tools">
+                    <button className="ghost-btn small" aria-label={t.moveUp}
+                      onClick={() => moveItem('experience', profile.experiences.map((x) => x.id), i, -1)}>↑</button>
+                    <button className="ghost-btn small" aria-label={t.moveDown}
+                      onClick={() => moveItem('experience', profile.experiences.map((x) => x.id), i, 1)}>↓</button>
+                    <button className="ghost-btn small" onClick={() => setExpForm({
+                      id: e.id, title: e.title, organization: e.organization, location: e.location,
+                      startYearMonth: e.startYearMonth, endYearMonth: e.endYearMonth,
+                      isCurrent: e.isCurrent, description: e.description,
+                    })}>{t.edit}</button>
+                    <button className="ghost-btn small" onClick={async () => {
+                      try { await api.removeExperience(e.id); load(); } catch (err) { fail(err); }
+                    }} aria-label={t.remove}>×</button>
+                  </span>
+                </div>
+              ))}
+            </>
+          )}
+        </div>
       </div>
+
+      {layout && profile && (
+        <div className="two-col customize-grid">
+          <div className="card">
+            <h2 className="page-title">{t.customizeProfile}</h2>
+            <div className="form">
+              <Field label={t.professionalTitle}>
+                <input value={layout.title} placeholder={t.professionalTitleHint}
+                  onChange={(e) => setLayout({ ...layout, title: e.target.value })} />
+              </Field>
+              <Field label={t.coverImageUrl}>
+                <input value={layout.cover} dir="ltr"
+                  onChange={(e) => setLayout({ ...layout, cover: e.target.value })} />
+              </Field>
+              <Field label={t.accentColor}>
+                <div className="palette">
+                  {PALETTE.map((c) => (
+                    <button key={c} type="button" aria-label={c}
+                      className={`swatch${layout.accent === c ? ' on' : ''}`}
+                      style={{ background: c }}
+                      onClick={() => setLayout({ ...layout, accent: c })} />
+                  ))}
+                </div>
+              </Field>
+              <Field label={t.sectionOrder}>
+                <div className="section-order">
+                  {layout.order.map((key, i) => (
+                    <div key={key} className="manage-row">
+                      <label className="check-row">
+                        <input type="checkbox" checked={!layout.hidden.includes(key)}
+                          onChange={(e) => setLayout({
+                            ...layout,
+                            hidden: e.target.checked
+                              ? layout.hidden.filter((k) => k !== key)
+                              : [...layout.hidden, key],
+                          })} />
+                        {sectionLabel(key, t)}
+                      </label>
+                      <span className="row-tools">
+                        <button className="ghost-btn small" aria-label={t.moveUp}
+                          disabled={i === 0} onClick={() => moveSection(key, -1)}>↑</button>
+                        <button className="ghost-btn small" aria-label={t.moveDown}
+                          disabled={i === layout.order.length - 1}
+                          onClick={() => moveSection(key, 1)}>↓</button>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </Field>
+              <Field label={t.phone}>
+                <input value={layout.phone} dir="ltr" inputMode="tel"
+                  onChange={(e) => setLayout({ ...layout, phone: e.target.value })} />
+              </Field>
+              <label className="check-row">
+                <input type="checkbox" checked={layout.showEmail}
+                  onChange={(e) => setLayout({ ...layout, showEmail: e.target.checked })} />
+                {t.showEmail}
+              </label>
+              <label className="check-row">
+                <input type="checkbox" checked={layout.showPhone}
+                  onChange={(e) => setLayout({ ...layout, showPhone: e.target.checked })} />
+                {t.showPhone}
+              </label>
+              <p className="muted small">{t.contactPrivateHint}</p>
+              <Field label={t.publicLink}>
+                <div className="inline-fields">
+                  <input value={publicLink} readOnly dir="ltr" />
+                  <button className="ghost-btn" type="button" onClick={async () => {
+                    try { await navigator.clipboard.writeText(publicLink); notify(t.linkCopied); }
+                    catch (e) { fail(e); }
+                  }}>{t.copyLink}</button>
+                </div>
+              </Field>
+              <button className="primary-btn" onClick={async () => {
+                try {
+                  await api.updateLayout({
+                    sectionOrder: layout.order, hiddenSections: layout.hidden,
+                    accentColor: layout.accent, coverImageUrl: layout.cover,
+                    professionalTitle: layout.title, phone: layout.phone,
+                    showEmail: layout.showEmail, showPhone: layout.showPhone,
+                  });
+                  notify(t.success); load();
+                } catch (e) { fail(e); }
+              }}>{t.save}</button>
+            </div>
+
+            <h3>{t.cvTitle}</h3>
+            <p className="muted small">{t.cvHint}</p>
+            <div className="actions-row">
+              <button className="primary-btn" onClick={() => api.generateCv('pdf').catch(fail)}>
+                {t.generateCvPdf}
+              </button>
+              <button className="ghost-btn" onClick={() => api.generateCv('docx').catch(fail)}>
+                {t.generateCvDocx}
+              </button>
+            </div>
+            <div className="form cv-upload">
+              <Field label={t.uploadCv}>
+                <input type="file" accept="application/pdf,.pdf" onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  try { await api.uploadCv(file); notify(t.success); load(); }
+                  catch (err) { fail(err); }
+                  e.target.value = '';
+                }} />
+              </Field>
+              {profile.user.hasUploadedCv && (
+                <>
+                  <p className="muted small">{t.uploadedCvReady}</p>
+                  <div className="actions-row">
+                    <button className="ghost-btn" onClick={() => api.downloadUploadedCv(me.id).catch(fail)}>
+                      {t.downloadCv}
+                    </button>
+                    <button className="danger-btn" onClick={async () => {
+                      try { await api.removeCv(); notify(t.success); load(); } catch (e) { fail(e); }
+                    }}>{t.removeCv}</button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="card preview-card">
+            <h2 className="page-title">{t.livePreview}</h2>
+            <ProfileSections profile={profile} lang={lang} t={t} fail={fail}
+              draft={{
+                order: layout.order, hidden: layout.hidden, accent: layout.accent,
+                cover: layout.cover, title: layout.title,
+              }} />
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -838,7 +1243,7 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
 }) {
   const [detail, setDetail] = useState<RequestDetailDto | null>(null);
   const [messages, setMessages] = useState<MessageDto[]>([]);
-  const [offerForm, setOfferForm] = useState({ message: '', exchangeTerms: '', compensationType: 'Exchange', priceAmount: '', priceCurrency: 'Syp' });
+  const [offerForm, setOfferForm] = useState({ message: '', exchangeTerms: '', compensationType: 'Exchange', priceAmount: '', priceCurrency: 'Syp', deliveryDays: '7', terms: '' });
   const [draft, setDraft] = useState('');
   const [stars, setStars] = useState(5);
   const [comment, setComment] = useState('');
@@ -913,7 +1318,10 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
         )}
       </div>
 
-      {r.status === 'Open' && !isRequester && !myPendingOffer && (
+      {r.status === 'Open' && !r.isBiddingOpen && !isRequester && (
+        <p className="paid-note">{t.biddingClosed}</p>
+      )}
+      {r.status === 'Open' && r.isBiddingOpen && !isRequester && !myPendingOffer && (
         <div className="offer-box">
           <h3>{t.sendOffer}</h3>
           <div className="form">
@@ -954,6 +1362,17 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
                   onChange={(e) => setOfferForm({ ...offerForm, exchangeTerms: e.target.value })} />
               </Field>
             )}
+            <div className="inline-fields">
+              <Field label={t.deliveryDays}>
+                <input type="number" min="1" max="365" inputMode="numeric" value={offerForm.deliveryDays}
+                  onChange={(e) => setOfferForm({ ...offerForm, deliveryDays: e.target.value })} />
+              </Field>
+              <Field label={t.offerTerms}>
+                <input value={offerForm.terms}
+                  onChange={(e) => setOfferForm({ ...offerForm, terms: e.target.value })} />
+              </Field>
+            </div>
+            <p className="paid-note">{t.sealedOffersNote}</p>
             <button className="primary-btn" onClick={() => act(async () => {
               const comp = r.compensationType === 'Money' ? 'Money'
                 : r.compensationType === 'Exchange' ? 'Exchange' : offerForm.compensationType;
@@ -962,8 +1381,9 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
                 compensationType: comp,
                 priceAmount: comp === 'Money' && offerForm.priceAmount ? Number(offerForm.priceAmount) : null,
                 priceCurrency: comp === 'Money' ? offerForm.priceCurrency : null,
+                deliveryDays: Number(offerForm.deliveryDays) || 7, terms: offerForm.terms,
               });
-              setOfferForm({ message: '', exchangeTerms: '', compensationType: 'Exchange', priceAmount: '', priceCurrency: 'Syp' });
+              setOfferForm({ message: '', exchangeTerms: '', compensationType: 'Exchange', priceAmount: '', priceCurrency: 'Syp', deliveryDays: '7', terms: '' });
             })}>{t.sendOffer}</button>
           </div>
         </div>
@@ -972,6 +1392,7 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
       {detail.offers.length > 0 && (
         <>
           <h3>{t.offersCount} ({detail.offers.length})</h3>
+          {isRequester && <p className="muted small">{t.awardCriteria}</p>}
           <div className="list">
             {detail.offers.map((o) => (
               <div key={o.id} className="offer-row">
@@ -986,6 +1407,9 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
                   {o.priceAmount !== null
                     ? <p className="exchange money-line"><b>{t.yourPrice}:</b> {money(o.priceAmount, o.priceCurrency, lang, t)}</p>
                     : o.exchangeTerms && <p className="exchange"><b>{t.inExchange}:</b> {o.exchangeTerms}</p>}
+                  <p className="muted small">{t.deliveryIn} {o.deliveryDays} {t.days}
+                    {o.providerRatingsCount > 0 && <> · {o.providerRatingsCount} {t.ratings}</>}</p>
+                  {o.terms && <p className="exchange">{o.terms}</p>}
                 </div>
                 <div className="actions-row">
                   {isRequester && o.status === 'Pending' && r.status === 'Open' && (
