@@ -19,6 +19,7 @@ public sealed class RequestService(
     IRepository<Notification> notifications,
     IRepository<Rating> ratings,
     IRepository<Block> blocks,
+    IRepository<UserSkill> userSkills,
     IUnitOfWork uow,
     IClock clock,
     Mapping mapping)
@@ -47,6 +48,11 @@ public sealed class RequestService(
         }
         if (compensation != CompensationType.Money && string.IsNullOrWhiteSpace(req.ExchangeOffer))
             return Result<RequestDto>.Failure(ErrorCodes.Validation, "اكتب ما تعرضه بالمقابل");
+        if (req.OfferDeadlineUtc is not null
+            && (req.OfferDeadlineUtc <= clock.UtcNow
+                || req.OfferDeadlineUtc > clock.UtcNow.AddDays(90)))
+            return Result<RequestDto>.Failure(ErrorCodes.Validation,
+                "مهلة تقديم العروض يجب أن تكون في المستقبل وبحد أقصى 90 يوماً");
         if (ProfanityFilter.ContainsProfanity(req.Title + " " + req.Description + " " + req.ExchangeOffer))
             return Result<RequestDto>.Failure(ErrorCodes.Profanity, "النص يحتوي ألفاظاً غير مقبولة");
         var skill = await skills.GetByIdAsync(req.SkillId, ct);
@@ -74,6 +80,7 @@ public sealed class RequestService(
             BudgetAmount = req.BudgetAmount,
             BudgetCurrency = budgetCurrency,
             City = req.City.Trim(),
+            OfferDeadlineUtc = req.OfferDeadlineUtc,
             Status = RequestStatus.Open,
             CreatedAtUtc = clock.UtcNow,
         };
@@ -81,6 +88,23 @@ public sealed class RequestService(
         if (req.TargetProviderId is not null)
             await NotifyAsync(req.TargetProviderId.Value, NotificationKind.System,
                 "طلب خدمة جديد موجّه إليك", request.Title, request.Id, ct);
+        else
+        {
+            // Tender published: notify providers who offer this skill (2026-12-20).
+            var providerIds = userSkills.Query()
+                .Where(us => us.SkillId == req.SkillId
+                    && us.Direction == SkillDirection.Offered
+                    && us.UserId != requesterId)
+                .Select(us => us.UserId).Distinct().Take(100).ToList();
+            foreach (var providerId in providerIds)
+            {
+                var provider = await users.GetByIdAsync(providerId, ct);
+                if (provider is null || provider.IsHidden || provider.IsSuspended) continue;
+                if (await IsBlockedEitherWayAsync(requesterId, providerId, ct)) continue;
+                await NotifyAsync(providerId, NotificationKind.TenderPublished,
+                    "طلب جديد بمهارتك — قدّم عرضك", request.Title, request.Id, ct);
+            }
+        }
         await uow.SaveChangesAsync(ct);
         return Result<RequestDto>.Success(await ToDtoAsync(request, ct));
     }
@@ -131,16 +155,21 @@ public sealed class RequestService(
         if (!isParty && myOffer is null && request.Status != RequestStatus.Open)
             return Result<RequestDetailDto>.Failure(ErrorCodes.Forbidden, "لا يمكنك عرض هذا الطلب");
 
-        var requestOffers = offers.Query().Where(o => o.RequestId == requestId).ToList()
-            .OrderBy(o => o.Status == OfferStatus.Accepted ? 0 : 1)
-            .ThenBy(o => o.PriceAmount ?? decimal.MaxValue)
-            .ThenByDescending(o => o.CreatedAtUtc).ToList();
+        // Award criteria order for the requester: accepted first, then price,
+        // then provider rating, then promised delivery time (2026-12-20).
+        var requestOffers = offers.Query().Where(o => o.RequestId == requestId).ToList();
         // Only the requester sees all offers; a provider sees only their own.
         var visible = viewerId == request.RequesterId
             ? requestOffers
             : requestOffers.Where(o => o.ProviderId == viewerId).ToList();
         var offerDtos = new List<OfferDto>();
         foreach (var o in visible) offerDtos.Add(await ToOfferDtoAsync(o, ct));
+        offerDtos = offerDtos
+            .OrderBy(o => o.Status == nameof(OfferStatus.Accepted) ? 0 : 1)
+            .ThenBy(o => o.PriceAmount ?? decimal.MaxValue)
+            .ThenByDescending(o => o.ProviderRating)
+            .ThenBy(o => o.DeliveryDays)
+            .ThenByDescending(o => o.CreatedAtUtc).ToList();
 
         var canMessage = isParty && request.Status is RequestStatus.InProgress or RequestStatus.Completed;
         var hasRated = await ratings.AnyAsync(r => r.RequestId == requestId && r.RaterId == viewerId, ct);
@@ -156,6 +185,14 @@ public sealed class RequestService(
         if (request is null) return Result<OfferDto>.Failure(ErrorCodes.NotFound, "الطلب غير موجود");
         if (request.Status != RequestStatus.Open)
             return Result<OfferDto>.Failure(ErrorCodes.InvalidState, "الطلب لم يعد مفتوحاً للعروض");
+        if (request.OfferDeadlineUtc is not null && clock.UtcNow >= request.OfferDeadlineUtc)
+            return Result<OfferDto>.Failure(ErrorCodes.InvalidState,
+                "انتهت مهلة تقديم العروض على هذا الطلب");
+        if (req.DeliveryDays is < 1 or > 365)
+            return Result<OfferDto>.Failure(ErrorCodes.Validation,
+                "مدة التنفيذ يجب أن تكون بين يوم و365 يوماً");
+        if ((req.Terms?.Length ?? 0) > 1000)
+            return Result<OfferDto>.Failure(ErrorCodes.Validation, "شروط العرض طويلة جداً");
         if (request.RequesterId == providerId)
             return Result<OfferDto>.Failure(ErrorCodes.Validation, "لا يمكنك تقديم عرض على طلبك");
         if (request.TargetProviderId is not null && request.TargetProviderId != providerId)
@@ -182,7 +219,7 @@ public sealed class RequestService(
             return Result<OfferDto>.Failure(ErrorCodes.Validation, "اكتب شروط التبادل في عرضك");
         if (string.IsNullOrWhiteSpace(req.Message))
             return Result<OfferDto>.Failure(ErrorCodes.Validation, "رسالة العرض مطلوبة");
-        if (ProfanityFilter.ContainsProfanity(req.Message + " " + req.ExchangeTerms))
+        if (ProfanityFilter.ContainsProfanity(req.Message + " " + req.ExchangeTerms + " " + req.Terms))
             return Result<OfferDto>.Failure(ErrorCodes.Profanity, "النص يحتوي ألفاظاً غير مقبولة");
         if (await offers.AnyAsync(o => o.RequestId == requestId && o.ProviderId == providerId
                 && o.Status == OfferStatus.Pending, ct))
@@ -195,6 +232,7 @@ public sealed class RequestService(
             CompensationType = offerCompensation,
             PriceAmount = offerCompensation == CompensationType.Money ? req.PriceAmount : null,
             PriceCurrency = priceCurrency,
+            DeliveryDays = req.DeliveryDays, Terms = (req.Terms ?? "").Trim(),
             Status = OfferStatus.Pending, CreatedAtUtc = clock.UtcNow,
         };
         await offers.AddAsync(offer, ct);
@@ -424,7 +462,10 @@ public sealed class RequestService(
             offers.Query().Count(o => o.RequestId == r.Id), r.CreatedAtUtc, r.CompletedAtUtc,
             r.CompensationType.ToString(), r.BudgetAmount, r.BudgetCurrency?.ToString(),
             r.AgreedAmount, r.AgreedCurrency?.ToString(), r.AgreedExchangeTerms,
-            r.RequesterConfirmedAtUtc is not null, r.ProviderConfirmedAtUtc is not null);
+            r.RequesterConfirmedAtUtc is not null, r.ProviderConfirmedAtUtc is not null,
+            r.OfferDeadlineUtc,
+            r.Status == RequestStatus.Open
+                && (r.OfferDeadlineUtc is null || clock.UtcNow < r.OfferDeadlineUtc));
     }
 
     private async Task<OfferDto> ToOfferDtoAsync(Offer o, CancellationToken ct)
@@ -434,6 +475,7 @@ public sealed class RequestService(
         return new OfferDto(o.Id, o.RequestId, o.ProviderId, provider?.DisplayName ?? "—",
             provider?.City ?? "", dto?.AverageRating ?? 0, o.Message, o.ExchangeTerms,
             o.Status.ToString(), o.CreatedAtUtc, o.CompensationType.ToString(),
-            o.PriceAmount, o.PriceCurrency?.ToString());
+            o.PriceAmount, o.PriceCurrency?.ToString(),
+            o.DeliveryDays, o.Terms, dto?.RatingsCount ?? 0);
     }
 }
