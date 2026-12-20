@@ -117,11 +117,15 @@ public sealed class DemoSeeder(AppDbContext db, IPasswordHasher hasher)
             users[p.User] = user;
             db.Users.Add(user);
             foreach (var o in p.Offered)
+            {
+                var (price, currency) = IndicativePrice(o.Skill);
                 db.UserSkills.Add(new UserSkill
                 {
                     UserId = user.Id, SkillId = S(o.Skill).Id, Direction = SkillDirection.Offered,
                     Level = o.Level, Description = o.Desc, CreatedAtUtc = now.AddDays(-44),
+                    IndicativePrice = price, PriceCurrency = currency,
                 });
+            }
             foreach (var w in p.Wanted)
                 db.UserSkills.Add(new UserSkill
                 {
@@ -129,6 +133,19 @@ public sealed class DemoSeeder(AppDbContext db, IPasswordHasher hasher)
                     Level = SkillLevel.Beginner, Description = "", CreatedAtUtc = now.AddDays(-44),
                 });
         }
+
+        static (decimal?, Currency?) IndicativePrice(string skill) => skill switch
+        {
+            "Logo Design" => (600_000, Currency.Syp),
+            "UI Design" => (1_500_000, Currency.Syp),
+            "Web Development" => (250, Currency.Usd),
+            "Math Tutoring" => (150_000, Currency.Syp),
+            "Video Editing" => (400_000, Currency.Syp),
+            "Social Media Management" => (500_000, Currency.Syp),
+            "English Translation" => (80, Currency.Usd),
+            "Carpentry" => (2_000_000, Currency.Syp),
+            _ => (null, null),
+        };
 
         db.PortfolioItems.AddRange(
             new PortfolioItem { UserId = users["layla.design"].Id, Title = "هوية مقهى «حكاية»", Description = "شعار وخط عربي مخصص وألوان دافئة", ImageUrl = "https://placehold.co/800x500/db2777/ffffff?text=Cafe+Identity", LinkUrl = "" },
@@ -139,7 +156,10 @@ public sealed class DemoSeeder(AppDbContext db, IPasswordHasher hasher)
             new PortfolioItem { UserId = users["fadi.wood"].Id, Title = "مكتبة خشب جوز", Description = "تصميم وتنفيذ حسب مقاس الغرفة", ImageUrl = "https://placehold.co/800x500/92400e/ffffff?text=Walnut+Library", LinkUrl = "" });
 
         ServiceRequest Req(string requester, string skill, string title, string desc, string exchange,
-            string city, RequestStatus status, int daysAgo, string? provider = null, string? target = null)
+            string city, RequestStatus status, int daysAgo, string? provider = null, string? target = null,
+            CompensationType compensation = CompensationType.Exchange,
+            decimal? budget = null, Currency? budgetCurrency = null,
+            decimal? agreed = null, Currency? agreedCurrency = null, string agreedExchange = "")
         {
             var r = new ServiceRequest
             {
@@ -147,8 +167,13 @@ public sealed class DemoSeeder(AppDbContext db, IPasswordHasher hasher)
                 Description = desc, ExchangeOffer = exchange, City = city, Status = status,
                 ProviderId = provider is null ? null : users[provider].Id,
                 TargetProviderId = target is null ? null : users[target].Id,
+                CompensationType = compensation, BudgetAmount = budget, BudgetCurrency = budgetCurrency,
+                AgreedAmount = agreed, AgreedCurrency = agreedCurrency,
+                AgreedExchangeTerms = agreedExchange,
                 CreatedAtUtc = now.AddDays(-daysAgo),
                 CompletedAtUtc = status == RequestStatus.Completed ? now.AddDays(-daysAgo + 4) : null,
+                RequesterConfirmedAtUtc = status == RequestStatus.Completed ? now.AddDays(-daysAgo + 4) : null,
+                ProviderConfirmedAtUtc = status == RequestStatus.Completed ? now.AddDays(-daysAgo + 4) : null,
             };
             db.ServiceRequests.Add(r);
             return r;
@@ -174,6 +199,7 @@ public sealed class DemoSeeder(AppDbContext db, IPasswordHasher hasher)
         };
         db.Offers.Add(progressOffer);
         progress.AcceptedOfferId = progressOffer.Id;
+        progress.AgreedExchangeTerms = progressOffer.ExchangeTerms;
         db.Messages.AddRange(
             new Message { RequestId = progress.Id, SenderId = users["layla.design"].Id, Body = "أهلاً سارة، شفت طلبك ومتحمسة نشتغل سوا. عندك ألوان مفضلة للمنصة؟", CreatedAtUtc = now.AddDays(-2).AddHours(1) },
             new Message { RequestId = progress.Id, SenderId = users["sara.tutor"].Id, Body = "أهلاً ليلى! بحب الأزرق الهادئ مع أبيض. وبنتي جاهزة نبدأ دروسها من الأسبوع الجاية.", CreatedAtUtc = now.AddDays(-2).AddHours(2) },
@@ -206,6 +232,53 @@ public sealed class DemoSeeder(AppDbContext db, IPasswordHasher hasher)
         Rate(done2, "maya.lang", "layla.design", 4, "منشورات جميلة، تأخر بسيط بيوم واحد فقط.", 11);
         Rate(done3, "dina.social", "karim.video", 5, "صور احترافية رفعت مبيعات المتجر فعلاً.", 8);
         Rate(done3, "karim.video", "dina.social", 5, "خطة محتوى مدروسة ومتابعة يومية.", 8);
+
+        // Paid work: money agreed and documented, paid outside the platform.
+        var paidDone = Req("hadi.data", "Logo Design", "شعار شركة تحليل بيانات",
+            "شعار احترافي مع دليل ألوان وخطوط، تسليم خلال أسبوع.", "", "اللاذقية",
+            RequestStatus.Completed, 18, "layla.design", null,
+            CompensationType.Money, 800_000, Currency.Syp, 650_000, Currency.Syp);
+        var paidOffer = new Offer
+        {
+            RequestId = paidDone.Id, ProviderId = users["layla.design"].Id,
+            Message = "شعار + دليل هوية مصغر، دفعة عند البدء والباقي عند التسليم.",
+            CompensationType = CompensationType.Money, PriceAmount = 650_000,
+            PriceCurrency = Currency.Syp, Status = OfferStatus.Accepted,
+            CreatedAtUtc = now.AddDays(-17),
+        };
+        db.Offers.Add(paidOffer);
+        paidDone.AcceptedOfferId = paidOffer.Id;
+        Rate(paidDone, "hadi.data", "layla.design", 5, "سعر واضح من البداية وتسليم ملتزم، أنصح بها.", 14);
+        Rate(paidDone, "layla.design", "hadi.data", 5, "دفع متفق عليه خارج المنصة بلا أي تأخير.", 14);
+
+        var paidProgress = Req("maya.lang", "Web Development", "موقع شخصي للمترجمة",
+            "موقع تعريفي من 4 صفحات مع نموذج طلب ترجمة، عربي وإنجليزي.", "", "طرطوس",
+            RequestStatus.InProgress, 2, "omar.dev", null,
+            CompensationType.Money, 300, Currency.Usd, 250, Currency.Usd);
+        var paidProgressOffer = new Offer
+        {
+            RequestId = paidProgress.Id, ProviderId = users["omar.dev"].Id,
+            Message = "موقع سريع بـ React مع لوحة بسيطة لتعديل النصوص.",
+            CompensationType = CompensationType.Money, PriceAmount = 250,
+            PriceCurrency = Currency.Usd, Status = OfferStatus.Accepted,
+            CreatedAtUtc = now.AddDays(-1),
+        };
+        db.Offers.Add(paidProgressOffer);
+        paidProgress.AcceptedOfferId = paidProgressOffer.Id;
+        db.Messages.AddRange(
+            new Message { RequestId = paidProgress.Id, SenderId = users["omar.dev"].Id, Body = "أهلاً مايا، المبلغ المتفق عليه 250 دولار موثق بالطلب، والدفع بيننا خارج المنصة كما اتفقنا: نصف عند البدء ونصف عند التسليم.", CreatedAtUtc = now.AddDays(-1).AddHours(2) },
+            new Message { RequestId = paidProgress.Id, SenderId = users["maya.lang"].Id, Body = "تمام عمر، حوّلت النصف الأول. بانتظار أول نسخة.", CreatedAtUtc = now.AddDays(-1).AddHours(3) });
+
+        var openPaid = Req("karim.video", "Accounting", "محاسبة شهرية لاستوديو مونتاج",
+            "مسك دفاتر ورواتب فريق صغير وتقرير شهري، عمل عن بعد.", "", "حمص",
+            RequestStatus.Open, 1, null, null, CompensationType.Money, 900_000, Currency.Syp);
+        var openEither = Req("nour.write", "Photography", "صور شخصية احترافية",
+            "جلسة تصوير ساعة واحدة لصور الملف المهني والسيرة الذاتية.",
+            "كتابة سيرتك الذاتية ومقال تعريفي", "دمشق",
+            RequestStatus.Open, 2, null, null, CompensationType.Either, 350_000, Currency.Syp);
+        db.Offers.AddRange(
+            new Offer { RequestId = openPaid.Id, ProviderId = users["hadi.data"].Id, Message = "محاسبة كاملة مع تقرير شهري ولوحة مؤشرات.", CompensationType = CompensationType.Money, PriceAmount = 750_000, PriceCurrency = Currency.Syp, Status = OfferStatus.Pending, CreatedAtUtc = now.AddHours(-10) },
+            new Offer { RequestId = openEither.Id, ProviderId = users["karim.video"].Id, Message = "جلسة تصوير مع تعديل 10 صور مختارة.", CompensationType = CompensationType.Money, PriceAmount = 300_000, PriceCurrency = Currency.Syp, Status = OfferStatus.Pending, CreatedAtUtc = now.AddDays(-1) });
 
         db.Notifications.AddRange(
             new Notification { UserId = users["rana.chef"].Id, Kind = NotificationKind.OfferReceived, Title = "عرض جديد على طلبك", Body = open1.Title, RelatedRequestId = open1.Id, CreatedAtUtc = now.AddDays(-1) },
