@@ -1,7 +1,7 @@
 export type Lang = 'ar' | 'en';
 
 const ar = {
-  tagline: 'قدّم مهارة، واطلب مهارة — تبادل بلا دفع إلكتروني',
+  tagline: 'قدّم مهارة، واطلب مهارة — تبادلاً أو بمقابل مادي',
   discover: 'اكتشف', matches: 'مطابقات مقترحة', openRequests: 'طلبات مفتوحة',
   myRequests: 'طلباتي', myProfile: 'ملفي', notifications: 'الإشعارات', admin: 'الإشراف',
   login: 'تسجيل الدخول', register: 'حساب جديد', logout: 'خروج',
@@ -24,7 +24,7 @@ const ar = {
   offered: 'أقدّمها', wanted: 'أطلبها', mySkills: 'مهاراتي',
   demoHint: 'حساب تجريبي: layla.design / SkillSync@2026 — مدير: admin / Admin@2026',
   heroTitle: 'مهارتك عملة… بادلها بمهارة تحتاجها',
-  heroText: 'SkillSync منصة تبادل مهارات وخدمات مصغّرة: صمّم شعاراً مقابل موقع، درّس رياضيات مقابل واجهة، وكل اتفاق بين الطرفين مباشرة — بلا دفع إلكتروني.',
+  heroText: 'SkillSync منصة مهارات وخدمات مصغّرة: بادل مهارة بمهارة، أو اطلب خدمة بمقابل مادي متفق عليه وموثّق بالطلب — والدفع بين الطرفين خارج المنصة.',
   howItWorks: 'كيف تعمل؟', step1: 'أنشئ ملفك وحدّد ما تقدّمه وما تطلبه',
   step2: 'اكتشف مطابقات تقدّم ما تحتاجه وتطلب ما عندك',
   step3: 'اطلب خدمة، قارن العروض، واقبل الأنسب',
@@ -54,12 +54,20 @@ const ar = {
   ledger3b: 'محاسبة لمتجر صغير', ledger3bCity: 'حسام — حماة',
   inExchange: 'بالمقابل', avatarColor: 'لون الصورة الرمزية', remove: 'حذف',
   noResultsHint: 'جرّب تخفيف الفلاتر أو تغيير المدينة، أو أنشئ طلباً وخلّي أصحاب المهارة يجوك بعروضهم.',
+  compensationType: 'نوع المقابل', compExchange: 'تبادل مهارة', compMoney: 'مقابل مادي',
+  compEither: 'الاثنان مقبولان', budget: 'الميزانية', currency: 'العملة',
+  syp: 'ليرة سورية', usd: 'دولار', yourPrice: 'سعرك', indicativePrice: 'سعر تقريبي (اختياري)',
+  fromPrice: 'يبدأ من', agreedAmount: 'المبلغ المتفق عليه', agreedTerms: 'المقابل المتفق عليه',
+  paidOutside: 'الدفع خارج المنصة باتفاق الطرفين (كاش، حوالة، شام كاش…) — المنصة لا تمسك أي مبلغ ولا تقدّم ضماناً مالياً، والدفع على مسؤولية الطرفين.',
+  confirmReceipt: 'أؤكد الاستلام', confirmedByMe: 'أكّدت من جهتك — بانتظار تأكيد الطرف الآخر',
+  waitingOtherConfirm: 'الطرف الآخر أكّد — أكّد من جهتك ليكتمل الطلب',
+  bothConfirmed: 'أكّد الطرفان الاستلام', priceOptionalHint: 'اتركه فارغاً إن كنت تفضّل التبادل فقط',
 };
 
 export type Dict = typeof ar;
 
 const en: Dict = {
-  tagline: 'Offer a skill, request a skill — exchange without e-payment',
+  tagline: 'Offer a skill, request a skill — by exchange or for money',
   discover: 'Discover', matches: 'Suggested matches', openRequests: 'Open requests',
   myRequests: 'My requests', myProfile: 'My profile', notifications: 'Notifications', admin: 'Moderation',
   login: 'Log in', register: 'Create account', logout: 'Log out',
@@ -82,7 +90,7 @@ const en: Dict = {
   offered: 'I offer it', wanted: 'I want it', mySkills: 'My skills',
   demoHint: 'Demo: layla.design / SkillSync@2026 — Admin: admin / Admin@2026',
   heroTitle: 'Your skill is currency… trade it for one you need',
-  heroText: 'SkillSync is a skill and micro-service exchange platform: design a logo for a website, teach math for a UI — every agreement is directly between the two parties, with no e-payment.',
+  heroText: 'SkillSync is a skill and micro-service platform: trade a skill for a skill, or request a service for an agreed, documented amount — paid between the parties, outside the platform.',
   howItWorks: 'How it works', step1: 'Create your profile: what you offer and what you want',
   step2: 'Discover matches who offer what you need and want what you have',
   step3: 'Request a service, compare offers, accept the best',
@@ -112,6 +120,14 @@ const en: Dict = {
   ledger3b: 'Small-shop accounting', ledger3bCity: 'Hussam — Hama',
   inExchange: 'In exchange', avatarColor: 'Avatar colour', remove: 'Remove',
   noResultsHint: 'Try loosening the filters or changing the city — or post a request and let skilled people come to you with offers.',
+  compensationType: 'Compensation', compExchange: 'Skill exchange', compMoney: 'Paid',
+  compEither: 'Either is fine', budget: 'Budget', currency: 'Currency',
+  syp: 'Syrian pounds', usd: 'US dollars', yourPrice: 'Your price', indicativePrice: 'Indicative price (optional)',
+  fromPrice: 'From', agreedAmount: 'Agreed amount', agreedTerms: 'Agreed compensation',
+  paidOutside: 'Payment happens outside the platform by agreement (cash, transfer, Sham Cash…) — the platform holds no money and offers no financial guarantee; payment is the parties’ responsibility.',
+  confirmReceipt: 'Confirm receipt', confirmedByMe: 'You confirmed — waiting for the other party',
+  waitingOtherConfirm: 'The other party confirmed — confirm on your side to complete',
+  bothConfirmed: 'Both parties confirmed receipt', priceOptionalHint: 'Leave empty if you prefer exchange only',
 };
 
 export const dict: Record<Lang, Dict> = { ar, en };
