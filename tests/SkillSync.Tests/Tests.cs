@@ -5,6 +5,7 @@ using SkillSync.Application.Dtos;
 using SkillSync.Application.Permissions;
 using SkillSync.Application.Services;
 using SkillSync.Domain.Entities;
+using SkillSync.Infrastructure.Documents;
 using SkillSync.Infrastructure.Persistence;
 using SkillSync.Infrastructure.Security;
 using SkillSync.Infrastructure.Seeding;
@@ -22,6 +23,7 @@ public sealed class SkillSyncTests : IDisposable
     private readonly RequestService _requests;
     private readonly TrustService _trust;
     private readonly AdminService _admin;
+    private readonly PortfolioService _portfolio;
 
     public SkillSyncTests()
     {
@@ -41,12 +43,14 @@ public sealed class SkillSyncTests : IDisposable
         var mapping = new Mapping(Repo<User>(), Repo<Rating>(), Repo<ServiceRequest>());
         _auth = new AuthService(Repo<User>(), uow, hasher, jwt, clock, mapping);
         _profiles = new ProfileService(Repo<User>(), Repo<Skill>(), Repo<UserSkill>(),
-            Repo<PortfolioItem>(), Repo<Rating>(), Repo<Block>(), uow, mapping);
+            Repo<PortfolioItem>(), Repo<Experience>(), Repo<Rating>(), Repo<Block>(), uow, mapping);
+        _portfolio = new PortfolioService(Repo<User>(), Repo<Skill>(), Repo<PortfolioItem>(),
+            Repo<Experience>(), uow, new CvGenerator(), _profiles);
         _discovery = new DiscoveryService(Repo<User>(), Repo<UserSkill>(), Repo<Block>(),
             Repo<Skill>(), _profiles, mapping);
         _requests = new RequestService(Repo<User>(), Repo<Skill>(), Repo<ServiceRequest>(),
             Repo<Offer>(), Repo<Message>(), Repo<Notification>(), Repo<Rating>(),
-            Repo<Block>(), uow, clock, mapping);
+            Repo<Block>(), Repo<UserSkill>(), uow, clock, mapping);
         _trust = new TrustService(Repo<ServiceRequest>(), Repo<Rating>(), Repo<Report>(),
             Repo<Block>(), Repo<User>(), uow, clock, mapping, _requests);
         _admin = new AdminService(Repo<User>(), Repo<Skill>(), Repo<ServiceRequest>(),
@@ -413,5 +417,241 @@ public sealed class SkillSyncTests : IDisposable
         var wantedPriced = await _profiles.UpsertUserSkillAsync(dina.User.Id,
             new UpsertUserSkillRequest(social.Id, "Wanted", "Beginner", "", 100, "Usd"));
         Assert.False(wantedPriced.IsSuccess);
+    }
+
+    [Fact]
+    public async Task PortfolioLayout_Customizes_AndRejectsBadAccent()
+    {
+        var layla = await Login("layla.design");
+        var ok = await _portfolio.UpdateLayoutAsync(layla.User.Id, new UpdateProfileLayoutRequest(
+            ["portfolio", "about", "skills", "experience", "ratings"], ["ratings"],
+            "#9d174d", "https://placehold.co/1400x420/9d174d/ffffff", "مصممة هويات",
+            "+963 933 000 111", ShowEmail: true, ShowPhone: false));
+        Assert.True(ok.IsSuccess, ok.ErrorMessage);
+        Assert.Equal("portfolio", ok.Value!.SectionOrder[0]);
+        Assert.Contains("ratings", ok.Value.HiddenSections);
+
+        var bad = await _portfolio.UpdateLayoutAsync(layla.User.Id, new UpdateProfileLayoutRequest(
+            ["about", "skills", "portfolio", "experience", "ratings"], [],
+            "#123456", "", "عنوان", "", false, false));
+        Assert.False(bad.IsSuccess);
+
+        var bySlug = await _portfolio.GetBySlugAsync(layla.User.Id, "layla.design");
+        Assert.True(bySlug.IsSuccess, bySlug.ErrorMessage);
+        Assert.Equal("portfolio", bySlug.Value!.Layout!.SectionOrder[0]);
+        Assert.NotEmpty(bySlug.Value.Experiences!);
+    }
+
+    [Fact]
+    public async Task ContactDetails_HiddenUnlessOwnerEnables()
+    {
+        var omar = await Login("omar.dev");
+        var sara = await Login("sara.tutor");
+        // Sara shows neither email nor phone.
+        var saraProfile = await _profiles.GetProfileAsync(omar.User.Id, sara.User.Id);
+        Assert.Equal("", saraProfile.Value!.User.Email);
+        Assert.Equal("", saraProfile.Value.User.Phone);
+        // Omar enabled phone only.
+        var omarProfile = await _profiles.GetProfileAsync(sara.User.Id, omar.User.Id);
+        Assert.Equal("", omarProfile.Value!.User.Email);
+        Assert.NotEqual("", omarProfile.Value.User.Phone);
+        // Owner always sees own contact details.
+        var own = await _profiles.GetProfileAsync(sara.User.Id, sara.User.Id);
+        Assert.NotEqual("", own.Value!.User.Email);
+    }
+
+    [Fact]
+    public async Task Portfolio_PinningCappedAtThree_AndReorderWorks()
+    {
+        var layla = await Login("layla.design");
+        var profile = await _profiles.GetProfileAsync(layla.User.Id, layla.User.Id);
+        var works = profile.Value!.Portfolio.ToList();
+        Assert.True(works[0].IsPinned);
+        Assert.NotEmpty(works[0].RelatedSkillNames!);
+        foreach (var w in works.Where(w => !w.IsPinned).Take(2))
+            Assert.True((await _portfolio.SetPinnedAsync(layla.User.Id, w.Id, true)).IsSuccess);
+        var extra = await _profiles.AddPortfolioItemAsync(layla.User.Id,
+            new UpsertPortfolioItemRequest("عمل رابع", "وصف", "", ""));
+        Assert.True(extra.IsSuccess, extra.ErrorMessage);
+        var fourth = await _portfolio.SetPinnedAsync(layla.User.Id, extra.Value!.Id, true);
+        Assert.False(fourth.IsSuccess);
+
+        var ids = works.Select(w => w.Id).Append(extra.Value.Id).Reverse().ToList();
+        Assert.True((await _portfolio.ReorderPortfolioAsync(
+            layla.User.Id, new ReorderRequest(ids))).IsSuccess);
+        var badOrder = await _portfolio.ReorderPortfolioAsync(
+            layla.User.Id, new ReorderRequest([Guid.NewGuid()]));
+        Assert.False(badOrder.IsSuccess);
+    }
+
+    [Fact]
+    public async Task Experience_Crud_AndValidation()
+    {
+        var omar = await Login("omar.dev");
+        var added = await _portfolio.AddExperienceAsync(omar.User.Id, new UpsertExperienceRequest(
+            "مستشار تقني", "مشروع خاص", "دمشق", "2024-01", "", true, "استشارات ويب"));
+        Assert.True(added.IsSuccess, added.ErrorMessage);
+        var badDates = await _portfolio.AddExperienceAsync(omar.User.Id, new UpsertExperienceRequest(
+            "دور", "جهة", "", "2024-06", "2024-01", false, ""));
+        Assert.False(badDates.IsSuccess);
+        Assert.True((await _portfolio.RemoveExperienceAsync(omar.User.Id, added.Value!.Id)).IsSuccess);
+    }
+
+    [Fact]
+    public async Task CvUpload_ValidatesPdfAndSize_AndDownloads()
+    {
+        var layla = await Login("layla.design");
+        var fakePdf = System.Text.Encoding.ASCII.GetBytes("%PDF-1.4 fake content");
+        Assert.True((await _portfolio.UploadCvAsync(
+            layla.User.Id, "layla-cv.pdf", "application/pdf", fakePdf)).IsSuccess);
+        var downloaded = await _portfolio.DownloadUploadedCvAsync(layla.User.Id);
+        Assert.NotNull(downloaded);
+        Assert.Equal(fakePdf, downloaded!.Value.Data);
+
+        var notPdf = await _portfolio.UploadCvAsync(layla.User.Id, "cv.pdf",
+            "application/pdf", System.Text.Encoding.ASCII.GetBytes("not a pdf"));
+        Assert.False(notPdf.IsSuccess);
+        var tooBig = await _portfolio.UploadCvAsync(layla.User.Id, "cv.pdf",
+            "application/pdf", new byte[PortfolioService.MaxCvBytes + 1]);
+        Assert.False(tooBig.IsSuccess);
+        Assert.True((await _portfolio.RemoveCvAsync(layla.User.Id)).IsSuccess);
+        Assert.Null(await _portfolio.DownloadUploadedCvAsync(layla.User.Id));
+    }
+
+    [Fact]
+    public async Task GeneratedCv_PdfAndDocx_AreRealFiles()
+    {
+        var layla = await Login("layla.design");
+        var pdf = await _portfolio.GenerateCvAsync(layla.User.Id, "pdf");
+        Assert.True(pdf.IsSuccess, pdf.ErrorMessage);
+        Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdf.Value.Data[..4]));
+        Assert.True(pdf.Value.Data.Length > 2000);
+
+        var docx = await _portfolio.GenerateCvAsync(layla.User.Id, "docx");
+        Assert.True(docx.IsSuccess, docx.ErrorMessage);
+        using var zip = new System.IO.Compression.ZipArchive(
+            new MemoryStream(docx.Value.Data), System.IO.Compression.ZipArchiveMode.Read);
+        var entry = zip.GetEntry("word/document.xml");
+        Assert.NotNull(entry);
+        using var reader = new StreamReader(entry!.Open());
+        var xml = await reader.ReadToEndAsync();
+        Assert.Contains("EXPERIENCE", xml);
+        Assert.Contains("SKILLS", xml);
+        Assert.Contains("layla.design@example.com", xml); // owner enabled email
+        Assert.DoesNotContain("+963 933 000 111", xml);   // phone stays hidden
+
+        var bad = await _portfolio.GenerateCvAsync(layla.User.Id, "txt");
+        Assert.False(bad.IsSuccess);
+    }
+
+    [Fact]
+    public async Task Tender_DeadlineClosesBidding_AndValidates()
+    {
+        var omar = await Login("omar.dev");
+        var layla = await Login("layla.design");
+        var skills = await _profiles.ListSkillsAsync();
+        var logo = skills.First(s => s.NameEn == "Logo Design");
+
+        var past = await _requests.CreateAsync(omar.User.Id, new CreateRequestRequest(
+            logo.Id, "مهلة ماضية", "وصف", "", "دمشق", null, "Money", 500_000, "Syp",
+            DateTime.UtcNow.AddDays(-1)));
+        Assert.False(past.IsSuccess);
+
+        var created = await _requests.CreateAsync(omar.User.Id, new CreateRequestRequest(
+            logo.Id, "مناقصة شعار", "شعار لمقهى", "", "دمشق", null, "Money", 500_000, "Syp",
+            DateTime.UtcNow.AddDays(3)));
+        Assert.True(created.IsSuccess, created.ErrorMessage);
+        Assert.True(created.Value!.IsBiddingOpen);
+        Assert.NotNull(created.Value.OfferDeadlineUtc);
+
+        var badDelivery = await _requests.CreateOfferAsync(layla.User.Id, created.Value.Id,
+            new CreateOfferRequest("عرض", "", "Money", 400_000, "Syp", 0, ""));
+        Assert.False(badDelivery.IsSuccess);
+        var offer = await _requests.CreateOfferAsync(layla.User.Id, created.Value.Id,
+            new CreateOfferRequest("شعار خلال أربعة أيام", "", "Money", 400_000, "Syp", 4,
+                "تعديلان مشمولان، الدفع خارج المنصة"));
+        Assert.True(offer.IsSuccess, offer.ErrorMessage);
+        Assert.Equal(4, offer.Value!.DeliveryDays);
+
+        // Move the deadline into the past: bidding closes, award still works.
+        var entity = _db.ServiceRequests.First(r => r.Id == created.Value.Id);
+        entity.OfferDeadlineUtc = DateTime.UtcNow.AddMinutes(-1);
+        await _db.SaveChangesAsync();
+        var nour = await Login("nour.write");
+        var late = await _requests.CreateOfferAsync(nour.User.Id, created.Value.Id,
+            new CreateOfferRequest("عرض متأخر", "", "Money", 300_000, "Syp", 2, ""));
+        Assert.False(late.IsSuccess);
+        var detail = await _requests.GetDetailAsync(omar.User.Id, created.Value.Id);
+        Assert.False(detail.Value!.Request.IsBiddingOpen);
+        var accepted = await _requests.AcceptOfferAsync(omar.User.Id, created.Value.Id, offer.Value.Id);
+        Assert.True(accepted.IsSuccess, accepted.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Tender_OffersHiddenFromCompetitors()
+    {
+        var omar = await Login("omar.dev");
+        var layla = await Login("layla.design");
+        var nour = await Login("nour.write");
+        var skills = await _profiles.ListSkillsAsync();
+        var logo = skills.First(s => s.NameEn == "Logo Design");
+        var created = await _requests.CreateAsync(omar.User.Id, new CreateRequestRequest(
+            logo.Id, "مناقصة مخفية", "شعار", "", "دمشق", null, "Money", 600_000, "Syp",
+            DateTime.UtcNow.AddDays(2)));
+        var requestId = created.Value!.Id;
+        Assert.True((await _requests.CreateOfferAsync(layla.User.Id, requestId,
+            new CreateOfferRequest("عرض ليلى", "", "Money", 450_000, "Syp", 5, "شرطي"))).IsSuccess);
+        Assert.True((await _requests.CreateOfferAsync(nour.User.Id, requestId,
+            new CreateOfferRequest("عرض نور", "", "Money", 400_000, "Syp", 9, ""))).IsSuccess);
+
+        // Requester sees all, ordered by price; each provider sees only their own.
+        var owner = await _requests.GetDetailAsync(omar.User.Id, requestId);
+        Assert.Equal(2, owner.Value!.Offers.Count);
+        Assert.Equal(400_000, owner.Value.Offers[0].PriceAmount);
+        var laylaView = await _requests.GetDetailAsync(layla.User.Id, requestId);
+        Assert.Single(laylaView.Value!.Offers);
+        Assert.Equal(layla.User.Id, laylaView.Value.Offers[0].ProviderId);
+        var nourView = await _requests.GetDetailAsync(nour.User.Id, requestId);
+        Assert.Single(nourView.Value!.Offers);
+        Assert.DoesNotContain(nourView.Value.Offers, o => o.PriceAmount == 450_000);
+    }
+
+    [Fact]
+    public async Task Tender_NotifiesMatchingProviders_AndLosersOnAward()
+    {
+        var omar = await Login("omar.dev");
+        var layla = await Login("layla.design");
+        var nour = await Login("nour.write");
+        var skills = await _profiles.ListSkillsAsync();
+        var logo = skills.First(s => s.NameEn == "Logo Design");
+        var created = await _requests.CreateAsync(omar.User.Id, new CreateRequestRequest(
+            logo.Id, "مناقصة إشعارات", "شعار", "", "دمشق", null, "Money", 600_000, "Syp",
+            DateTime.UtcNow.AddDays(2)));
+        var requestId = created.Value!.Id;
+
+        // Layla offers Logo Design, so publishing notified her; Omar got nothing.
+        var laylaNotes = await _requests.ListNotificationsAsync(layla.User.Id);
+        Assert.Contains(laylaNotes, n => n.Kind == "TenderPublished"
+            && n.RelatedRequestId == requestId);
+        var omarNotes = await _requests.ListNotificationsAsync(omar.User.Id);
+        Assert.DoesNotContain(omarNotes, n => n.RelatedRequestId == requestId);
+
+        var win = await _requests.CreateOfferAsync(layla.User.Id, requestId,
+            new CreateOfferRequest("عرضي", "", "Money", 450_000, "Syp", 5, ""));
+        var lose = await _requests.CreateOfferAsync(nour.User.Id, requestId,
+            new CreateOfferRequest("عرضي", "", "Money", 400_000, "Syp", 9, ""));
+        // Requester was notified of each offer.
+        omarNotes = await _requests.ListNotificationsAsync(omar.User.Id);
+        Assert.Equal(2, omarNotes.Count(n => n.Kind == "OfferReceived"
+            && n.RelatedRequestId == requestId));
+
+        Assert.True((await _requests.AcceptOfferAsync(
+            omar.User.Id, requestId, win.Value!.Id)).IsSuccess);
+        var nourNotes = await _requests.ListNotificationsAsync(nour.User.Id);
+        Assert.Contains(nourNotes, n => n.Kind == "OfferRejected"
+            && n.RelatedRequestId == requestId);
+        laylaNotes = await _requests.ListNotificationsAsync(layla.User.Id);
+        Assert.Contains(laylaNotes, n => n.Kind == "OfferAccepted"
+            && n.RelatedRequestId == requestId);
     }
 }
