@@ -3,9 +3,18 @@
 Settled with Rami on 2026-12-18 (approved all nine). This file is the
 discussion record; changes to a decision update this file in the same commit.
 
-1. **Idea** — A skill / micro-service exchange platform. No e-payment at
-   launch; the agreement and exchange happen directly between the parties.
-   Every request states what the requester offers in exchange.
+1. **Idea** — A skill / micro-service platform. A request's compensation is
+   skill exchange, money, or either (changed 2026-12-20, Rami approved all
+   six paid-compensation decisions). Providers may show an indicative price
+   per offered skill. Offers carry a fixed price when paid, and are compared
+   by price and rating. Currency is Syrian pounds by default, US dollars
+   allowed. **Payment itself happens outside the platform** (cash, transfer,
+   Sham Cash) by agreement between the parties: the platform holds no money
+   and offers no financial guarantee, and says so plainly wherever a price
+   appears. The agreed amount is documented on the request and visible to
+   both parties. Completion requires **both parties to confirm receipt**
+   (service received / compensation received); rating stays after completion
+   only. Still no e-payment inside the platform.
 2. **Roles** — One account is both provider and requester. An admin exists
    for moderation only. No special role for any profession — design is a
    skill like any other.
@@ -28,7 +37,7 @@ discussion record; changes to a decision update this file in the same commit.
    Infrastructure / Api) + React responsive (Arabic RTL / English),
    SYSTEM_LOGS database error logging, named-action permissions in JWT `act`
    claims, Result pattern, tests, CI, rich demo data, real screenshots.
-9. **Not now** — E-payment, contracts/financial escrow, a separate mobile
+9. **Not now** — In-platform e-payment, contracts/financial escrow, a separate mobile
    app, AI matching. Matching is rule-based and explainable.
 
 ## Security decisions
