@@ -12,6 +12,7 @@ public static class DependencyInjection
         services.AddScoped<Mapping>();
         services.AddScoped<AuthService>();
         services.AddScoped<ProfileService>();
+        services.AddScoped<PortfolioService>();
         services.AddScoped<DiscoveryService>();
         services.AddScoped<RequestService>();
         services.AddScoped<TrustService>();
