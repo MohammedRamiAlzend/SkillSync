@@ -1,10 +1,13 @@
 # SkillSync ⇄
 
-**Offer a skill, request a skill — exchange without e-payment.**
+**Offer a skill, request a skill — by exchange or for an agreed amount.**
 
-SkillSync is a skill and micro-service exchange platform: design a logo in
-exchange for a website, teach math in exchange for a UI. Every agreement
-happens directly between the two parties; the platform handles discovery,
+SkillSync is a skill and micro-service platform: design a logo in exchange
+for a website, teach math for a documented amount in Syrian pounds or
+dollars. Paid work is agreed and recorded on the request, but the money
+itself moves outside the platform — SkillSync holds no funds and offers no
+financial guarantee. Every agreement happens directly between the two
+parties; the platform handles discovery,
 matching, requests, offers, messaging, ratings and moderation.
 
 ![Discover](screenshots/02-discover.png)
@@ -23,6 +26,11 @@ matching, requests, offers, messaging, ratings and moderation.
 - **Requests & offers** — open a request (or direct it to one provider),
   compare offers, accept one (the rest are rejected), complete or cancel
   with explicit states.
+- **Exchange or paid** — compensation per request: skill exchange, money
+  (SYP or USD), or either. Providers show indicative skill prices, paid
+  offers carry a fixed price, the agreed amount is documented on the
+  request, and completion needs both parties to confirm receipt. Payment
+  itself is outside the platform, at the parties' responsibility.
 - **Messaging after acceptance** — the thread unlocks only once an offer is
   accepted, plus in-platform notifications.
 - **Trust** — ratings only after completion (once per direction), reports,
@@ -116,7 +124,7 @@ CI (GitHub Actions) builds and tests backend + frontend on every push/PR.
 
 ## Not in launch scope
 
-E-payment, contracts/financial escrow, a separate mobile app, AI matching
+In-platform e-payment, contracts/financial escrow, a separate mobile app, AI matching
 (matching is rule-based and explainable). See
 [docs/decisions.md](docs/decisions.md).
 
