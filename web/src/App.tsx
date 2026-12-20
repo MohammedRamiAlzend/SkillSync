@@ -81,7 +81,7 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <div className="brand" onClick={() => setView({ name: 'discover' })}>
-          <span className="brand-mark">⇄</span>
+          <span className="brand-mark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h13"/><path d="m13 3 4 4-4 4"/><path d="M20 17H7"/><path d="m11 13-4 4 4 4"/></svg></span>
           <div>
             <strong>SkillSync</strong>
             <small>{t.tagline}</small>
@@ -159,7 +159,8 @@ export default function App() {
       </main>
 
       <footer className="footer">
-        SkillSync — {t.tagline}
+        SkillSync
+        <small>{t.tagline}</small>
       </footer>
 
       {authOpen && <AuthModal t={t} onClose={() => setAuthOpen(false)} onAuth={onAuth} fail={fail} />}
@@ -171,17 +172,47 @@ export default function App() {
 type T = typeof dict.ar;
 
 function Hero({ t, onStart }: { t: T; onStart: () => void }) {
+  const ledger: [string, string, string, string][] = [
+    [t.ledger1a, t.ledger1aCity, t.ledger1b, t.ledger1bCity],
+    [t.ledger2a, t.ledger2aCity, t.ledger2b, t.ledger2bCity],
+    [t.ledger3a, t.ledger3aCity, t.ledger3b, t.ledger3bCity],
+  ];
   return (
     <section className="hero">
-      <h1>{t.heroTitle}</h1>
-      <p>{t.heroText}</p>
-      <button className="primary-btn big" onClick={onStart}>{t.register}</button>
-      <p className="muted">{t.demoHint}</p>
-      <h2>{t.howItWorks}</h2>
-      <div className="steps">
-        {[t.step1, t.step2, t.step3, t.step4].map((s, i) => (
-          <div className="step" key={i}><span>{i + 1}</span><p>{s}</p></div>
-        ))}
+      <div className="hero-grid">
+        <div>
+          <p className="hero-kicker">{t.heroKicker}</p>
+          <h1>{t.heroTitle}</h1>
+          <p className="hero-text">{t.heroText}</p>
+          <div className="hero-actions">
+            <button className="primary-btn big" onClick={onStart}>{t.register}</button>
+            <button className="ghost-btn" onClick={onStart}>{t.login}</button>
+          </div>
+          <p className="hero-demo">{t.demoHint}</p>
+        </div>
+        <div className="ledger" aria-label={t.ledgerTitle}>
+          <div className="ledger-head"><span>{t.ledgerTitle}</span><span>{t.ledgerNote}</span></div>
+          {ledger.map(([a, aCity, b, bCity], i) => (
+            <div className="ledger-row" key={i}>
+              <div><b>{a}</b><small>{aCity}</small></div>
+              <span className="ledger-swap" aria-hidden="true">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h13"/><path d="m13 3 4 4-4 4"/><path d="M20 17H7"/><path d="m11 13-4 4 4 4"/></svg>
+              </span>
+              <div className="ledger-side-end"><b>{b}</b><small>{bCity}</small></div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="how">
+        <h2>{t.howItWorks}</h2>
+        <div className="steps">
+          {[t.step1, t.step2, t.step3, t.step4].map((step, i) => (
+            <div className="step" key={i}>
+              <span className="step-num">{String(i + 1).padStart(2, '0')}</span>
+              <p>{step}</p>
+            </div>
+          ))}
+        </div>
       </div>
     </section>
   );
@@ -237,6 +268,35 @@ function AuthModal({ t, onClose, onAuth, fail }: {
   );
 }
 
+function SkeletonGrid() {
+  return (
+    <div className="skeleton-grid" aria-busy="true">
+      {[0, 1, 2].map((i) => (
+        <div className="skeleton" key={i}>
+          <div className="skel-head">
+            <div className="skel skel-avatar" />
+            <div style={{ flex: 1 }}>
+              <div className="skel skel-line short" />
+              <div className="skel skel-line mid" style={{ marginTop: 8 }} />
+            </div>
+          </div>
+          <div className="skel skel-line" />
+          <div className="skel skel-line mid" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Empty({ t }: { t: T }) {
+  return (
+    <div className="empty">
+      <b>{t.noResults}</b>
+      <p>{t.noResultsHint}</p>
+    </div>
+  );
+}
+
 function PersonCard({ card, lang, t, openProfile }: {
   card: DiscoveryCardDto; lang: Lang; t: T; openProfile: (id: string) => void;
 }) {
@@ -247,7 +307,7 @@ function PersonCard({ card, lang, t, openProfile }: {
         <Avatar user={u} />
         <div>
           <h3>{u.displayName}</h3>
-          <p className="muted">📍 {u.city} · @{u.username}</p>
+          <p className="muted">{u.city} · @{u.username}</p>
           <Stars value={u.averageRating} />
           <span className="muted small"> ({u.ratingsCount} {t.ratings} · {u.completedCount} {t.completed})</span>
         </div>
@@ -255,7 +315,7 @@ function PersonCard({ card, lang, t, openProfile }: {
           <span className="match-badge" title={t.matchScore}>{card.matchScore}</span>
         )}
       </div>
-      {card.matchReason && <p className="match-reason">⇄ {card.matchReason}</p>}
+      {card.matchReason && <p className="match-reason">{card.matchReason}</p>}
       <p className="bio">{u.bio}</p>
       <div className="skill-rows">
         <div><span className="row-label">{t.offers}</span><SkillChips skills={card.offered} lang={lang} tone="offer" /></div>
@@ -304,8 +364,8 @@ function Discover({ lang, t, skills, fail, openProfile }: {
           {[3, 4, 4.5].map((r) => <option key={r} value={r}>{r}+ ★</option>)}
         </select>
       </div>
-      {cards === null ? <p className="muted">{t.loading}</p>
-        : cards.length === 0 ? <p className="muted">{t.noResults}</p>
+      {cards === null ? <SkeletonGrid />
+        : cards.length === 0 ? <Empty t={t} />
         : <div className="grid">{cards.map((c) => (
             <PersonCard key={c.user.id} card={c} lang={lang} t={t} openProfile={openProfile} />
           ))}</div>}
@@ -320,9 +380,9 @@ function Matches({ lang, t, fail, openProfile }: {
   useEffect(() => { api.matches().then(setCards).catch(fail); }, [fail]);
   return (
     <section>
-      <h2 className="page-title">⇄ {t.matches}</h2>
-      {cards === null ? <p className="muted">{t.loading}</p>
-        : cards.length === 0 ? <p className="muted">{t.noResults}</p>
+      <h2 className="page-title">{t.matches}</h2>
+      {cards === null ? <SkeletonGrid />
+        : cards.length === 0 ? <Empty t={t} />
         : <div className="grid">{cards.map((c) => (
             <PersonCard key={c.user.id} card={c} lang={lang} t={t} openProfile={openProfile} />
           ))}</div>}
@@ -340,12 +400,12 @@ function RequestCard({ r, lang, t, openRequest }: {
         <StatusBadge status={r.status} t={t} />
       </div>
       <p className="muted small">
-        {lang === 'ar' ? r.skillNameAr : r.skillNameEn} · 📍 {r.city} · {t.by} {r.requesterName}
+        {lang === 'ar' ? r.skillNameAr : r.skillNameEn} · {r.city} · {t.by} {r.requesterName}
         {r.providerName && <> · {t.provider}: {r.providerName}</>}
         {' '}· {r.offersCount} {t.offersCount}
       </p>
       <p>{r.description}</p>
-      {r.exchangeOffer && <p className="exchange">⇄ {r.exchangeOffer}</p>}
+      {r.exchangeOffer && <p className="exchange"><b>{t.inExchange}:</b> {r.exchangeOffer}</p>}
     </article>
   );
 }
@@ -375,8 +435,8 @@ function OpenRequests({ lang, t, skills, fail, openRequest }: {
         </select>
         <input placeholder={t.city} value={city} onChange={(e) => setCity(e.target.value)} />
       </div>
-      {list === null ? <p className="muted">{t.loading}</p>
-        : list.length === 0 ? <p className="muted">{t.noResults}</p>
+      {list === null ? <SkeletonGrid />
+        : list.length === 0 ? <Empty t={t} />
         : <div className="list">{list.map((r) => (
             <RequestCard key={r.id} r={r} lang={lang} t={t} openRequest={openRequest} />
           ))}</div>}
@@ -438,8 +498,8 @@ function MyRequests({ lang, t, skills, fail, notify, openRequest }: {
         <h2 className="page-title">{t.myRequests}</h2>
         <button className="primary-btn" onClick={() => setCreating(true)}>+ {t.newRequest}</button>
       </div>
-      {list === null ? <p className="muted">{t.loading}</p>
-        : list.length === 0 ? <p className="muted">{t.noResults}</p>
+      {list === null ? <SkeletonGrid />
+        : list.length === 0 ? <Empty t={t} />
         : <div className="list">{list.map((r) => (
             <RequestCard key={r.id} r={r} lang={lang} t={t} openRequest={openRequest} />
           ))}</div>}
@@ -472,7 +532,7 @@ function PublicProfile({ lang, t, skills, userId, me, fail, notify, openRequest 
         <Avatar user={u} size={84} />
         <div>
           <h2>{u.displayName}</h2>
-          <p className="muted">📍 {u.city} · @{u.username}</p>
+          <p className="muted">{u.city} · @{u.username}</p>
           <Stars value={u.averageRating} />
           <span className="muted small"> ({u.ratingsCount} {t.ratings} · {u.completedCount} {t.completed})</span>
           <p className="bio">{u.bio}</p>
@@ -583,7 +643,7 @@ function MyProfile({ lang, t, skills, me, fail, notify, onUserChange }: {
           <Field label={t.bio}>
             <textarea rows={3} value={form.bio} onChange={(e) => setForm({ ...form, bio: e.target.value })} />
           </Field>
-          <Field label="🎨">
+          <Field label={t.avatarColor}>
             <input type="color" value={form.avatarColor}
               onChange={(e) => setForm({ ...form, avatarColor: e.target.value })} />
           </Field>
@@ -666,7 +726,7 @@ function MyProfile({ lang, t, skills, me, fail, notify, onUserChange }: {
                 </span>
                 <button className="ghost-btn small" onClick={async () => {
                   try { await api.removeSkill(s.id); load(); } catch (e) { fail(e); }
-                }}>✕</button>
+                }} aria-label={t.remove}>×</button>
               </div>
             ))}
             <h3>{t.portfolio}</h3>
@@ -678,7 +738,7 @@ function MyProfile({ lang, t, skills, me, fail, notify, onUserChange }: {
                     <b>{p.title}</b>
                     <button className="ghost-btn small" onClick={async () => {
                       try { await api.removePortfolio(p.id); load(); } catch (e) { fail(e); }
-                    }}>✕</button>
+                    }} aria-label={t.remove}>×</button>
                   </figcaption>
                 </figure>
               ))}
@@ -723,13 +783,13 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
 
   return (
     <section className="card request-page">
-      <button className="ghost-btn" onClick={back}>← {t.back}</button>
+      <button className="ghost-btn" onClick={back}>{t.back}</button>
       <div className="request-head">
         <h2>{r.title}</h2>
         <StatusBadge status={r.status} t={t} />
       </div>
       <p className="muted small">
-        {lang === 'ar' ? r.skillNameAr : r.skillNameEn} · 📍 {r.city} · {t.requester}:{' '}
+        {lang === 'ar' ? r.skillNameAr : r.skillNameEn} · {r.city} · {t.requester}:{' '}
         <button className="link-btn" onClick={() => openProfile(r.requesterId)}>{r.requesterName}</button>
         {r.providerName && r.providerId && (
           <> · {t.provider}: <button className="link-btn"
@@ -737,12 +797,12 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
         )}
       </p>
       <p>{r.description}</p>
-      {r.exchangeOffer && <p className="exchange">⇄ {r.exchangeOffer}</p>}
+      {r.exchangeOffer && <p className="exchange"><b>{t.inExchange}:</b> {r.exchangeOffer}</p>}
 
       <div className="actions-row">
         {(isRequester || isProvider) && r.status === 'InProgress' && (
           <button className="primary-btn" onClick={() => act(() => api.completeRequest(id))}>
-            ✓ {t.complete}
+            {t.complete}
           </button>
         )}
         {(isRequester || (isProvider && r.status === 'Open')) && r.status !== 'Completed'
@@ -783,11 +843,11 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
                   <button className="link-btn" onClick={() => openProfile(o.providerId)}>
                     <b>{o.providerName}</b>
                   </button>
-                  <span className="muted small"> · 📍 {o.providerCity} · </span>
+                  <span className="muted small"> · {o.providerCity} · </span>
                   <Stars value={o.providerRating} />
                   <StatusBadge status={o.status} t={t} />
                   <p>{o.message}</p>
-                  {o.exchangeTerms && <p className="exchange">⇄ {o.exchangeTerms}</p>}
+                  {o.exchangeTerms && <p className="exchange"><b>{t.inExchange}:</b> {o.exchangeTerms}</p>}
                 </div>
                 <div className="actions-row">
                   {isRequester && o.status === 'Pending' && r.status === 'Open' && (
@@ -811,7 +871,7 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
 
       {detail.canMessage && (
         <div className="messages-box">
-          <h3>💬 {t.messages}</h3>
+          <h3>{t.messages}</h3>
           <div className="thread">
             {messages.map((m) => (
               <div key={m.id} className={m.isMine ? 'bubble mine' : 'bubble'}>
@@ -838,7 +898,7 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
 
       {detail.canRate && (
         <div className="rate-box">
-          <h3>⭐ {t.rate}</h3>
+          <h3>{t.rate}</h3>
           <div className="star-picker">
             {[1, 2, 3, 4, 5].map((s) => (
               <button key={s} className={s <= stars ? 'star on' : 'star'}
@@ -865,13 +925,13 @@ function Notifications({ t, fail, openRequest }: {
   return (
     <section>
       <div className="page-head">
-        <h2 className="page-title">🔔 {t.notifications}</h2>
+        <h2 className="page-title">{t.notifications}</h2>
         <button className="ghost-btn" onClick={async () => {
           try { await api.markNotificationsRead(); load(); } catch (e) { fail(e); }
         }}>{t.markAllRead}</button>
       </div>
-      {list === null ? <p className="muted">{t.loading}</p>
-        : list.length === 0 ? <p className="muted">{t.noResults}</p>
+      {list === null ? <SkeletonGrid />
+        : list.length === 0 ? <Empty t={t} />
         : <div className="list">{list.map((n) => (
             <div key={n.id} className={n.isRead ? 'card notif read' : 'card notif'}
               onClick={() => n.relatedRequestId && openRequest(n.relatedRequestId)}>
@@ -912,7 +972,7 @@ function Admin({ lang, t, fail, notify }: {
 
   return (
     <section>
-      <h2 className="page-title">🛡️ {t.admin}</h2>
+      <h2 className="page-title">{t.admin}</h2>
       <div className="stats-grid">
         {statCards.map(([label, value]) => (
           <div key={label} className="card stat"><b>{value}</b><span>{label}</span></div>
@@ -923,7 +983,7 @@ function Admin({ lang, t, fail, notify }: {
       <div className="list">
         {reports.map((r) => (
           <div key={r.id} className="card">
-            <b>{r.reporterName}</b> ← {t.report}: <b>{r.reportedName}</b>
+            <b>{r.reporterName}</b> — {t.report}: <b>{r.reportedName}</b>
             <span className="badge">{r.status}</span>
             <p>{r.reason}</p>
             {r.status === 'Open' && (
@@ -944,7 +1004,7 @@ function Admin({ lang, t, fail, notify }: {
         {users.map((u) => (
           <div key={u.id} className="card manage-row">
             <div>
-              <b>{u.displayName}</b> <span className="muted">@{u.username} · 📍 {u.city}</span>
+              <b>{u.displayName}</b> <span className="muted">@{u.username} · {u.city}</span>
               {u.isAdmin && <span className="badge">admin</span>}
               {u.isSuspended && <span className="badge badge-cancelled">{t.suspend}</span>}
               {u.isHidden && <span className="badge badge-hidden">{t.hide}</span>}
