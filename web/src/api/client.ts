@@ -6,6 +6,8 @@ export interface UserDto {
   id: string; username: string; email: string; displayName: string; city: string;
   bio: string; avatarColor: string; isAdmin: boolean; averageRating: number;
   ratingsCount: number; completedCount: number; createdAtUtc: string;
+  professionalTitle: string; phone: string; publicSlug: string; accentColor: string;
+  coverImageUrl: string; showEmail: boolean; showPhone: boolean; hasUploadedCv: boolean;
 }
 export interface AuthResponse { token: string; user: UserDto; actions: string[] }
 export interface SkillDto { id: string; nameAr: string; nameEn: string; category: string }
@@ -14,7 +16,19 @@ export interface UserSkillDto {
   direction: string; level: string; description: string;
   indicativePrice: number | null; priceCurrency: string | null;
 }
-export interface PortfolioItemDto { id: string; title: string; description: string; imageUrl: string; linkUrl: string }
+export interface PortfolioItemDto {
+  id: string; title: string; description: string; imageUrl: string; linkUrl: string;
+  sortOrder: number; isPinned: boolean; relatedSkillIds: string[]; relatedSkillNames: string[];
+}
+export interface ExperienceDto {
+  id: string; title: string; organization: string; location: string;
+  startYearMonth: string; endYearMonth: string; isCurrent: boolean;
+  description: string; sortOrder: number;
+}
+export interface ProfileLayoutDto {
+  sectionOrder: string[]; hiddenSections: string[]; accentColor: string;
+  coverImageUrl: string; professionalTitle: string; publicSlug: string;
+}
 export interface RatingDto {
   id: string; requestId: string; raterId: string; raterName: string; rateeId: string;
   stars: number; comment: string; createdAtUtc: string;
@@ -22,6 +36,7 @@ export interface RatingDto {
 export interface PublicProfileDto {
   user: UserDto; offered: UserSkillDto[]; wanted: UserSkillDto[];
   portfolio: PortfolioItemDto[]; ratings: RatingDto[]; isBlockedByMe: boolean;
+  experiences: ExperienceDto[]; layout: ProfileLayoutDto;
 }
 export interface DiscoveryCardDto {
   user: UserDto; offered: UserSkillDto[]; wanted: UserSkillDto[];
@@ -36,12 +51,14 @@ export interface RequestDto {
   compensationType: string; budgetAmount: number | null; budgetCurrency: string | null;
   agreedAmount: number | null; agreedCurrency: string | null; agreedExchangeTerms: string;
   requesterConfirmed: boolean; providerConfirmed: boolean;
+  offerDeadlineUtc: string | null; isBiddingOpen: boolean;
 }
 export interface OfferDto {
   id: string; requestId: string; providerId: string; providerName: string;
   providerCity: string; providerRating: number; message: string;
   exchangeTerms: string; status: string; createdAtUtc: string;
   compensationType: string; priceAmount: number | null; priceCurrency: string | null;
+  deliveryDays: number; terms: string; providerRatingsCount: number;
 }
 export interface RequestDetailDto {
   request: RequestDto; offers: OfferDto[]; canMessage: boolean;
@@ -105,6 +122,25 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return data as T;
 }
 
+async function downloadBlob(path: string, fallbackName: string): Promise<void> {
+  const res = await fetch(`${BASE}${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiError(data?.code ?? 'error', data?.message ?? `HTTP ${res.status}`);
+  }
+  const disposition = res.headers.get('Content-Disposition') ?? '';
+  const match = disposition.match(/filename="?([^";]+)"?/);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = match?.[1] ?? fallbackName;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export const api = {
   register: (b: unknown) => call<AuthResponse>('POST', '/api/auth/register', b),
   login: (b: unknown) => call<AuthResponse>('POST', '/api/auth/login', b),
@@ -115,7 +151,39 @@ export const api = {
   upsertSkill: (b: unknown) => call<UserSkillDto>('POST', '/api/profile/skills', b),
   removeSkill: (id: string) => call<unknown>('DELETE', `/api/profile/skills/${id}`),
   addPortfolio: (b: unknown) => call<PortfolioItemDto>('POST', '/api/profile/portfolio', b),
+  updatePortfolio: (id: string, b: unknown) =>
+    call<PortfolioItemDto>('PUT', `/api/profile/portfolio/${id}`, b),
   removePortfolio: (id: string) => call<unknown>('DELETE', `/api/profile/portfolio/${id}`),
+  reorderPortfolio: (orderedIds: string[]) =>
+    call<unknown>('POST', '/api/profile/portfolio/reorder', { orderedIds }),
+  pinPortfolio: (id: string, pinned: boolean) =>
+    call<PortfolioItemDto>(pinned ? 'POST' : 'DELETE', `/api/profile/portfolio/${id}/pin`),
+  updateLayout: (b: unknown) => call<ProfileLayoutDto>('PUT', '/api/profile/layout', b),
+  profileBySlug: (slug: string) => call<PublicProfileDto>('GET', `/api/p/${encodeURIComponent(slug)}`),
+  addExperience: (b: unknown) => call<ExperienceDto>('POST', '/api/profile/experiences', b),
+  updateExperience: (id: string, b: unknown) =>
+    call<ExperienceDto>('PUT', `/api/profile/experiences/${id}`, b),
+  removeExperience: (id: string) => call<unknown>('DELETE', `/api/profile/experiences/${id}`),
+  reorderExperiences: (orderedIds: string[]) =>
+    call<unknown>('POST', '/api/profile/experiences/reorder', { orderedIds }),
+  uploadCv: async (file: File): Promise<unknown> => {
+    const form = new FormData();
+    form.append('file', file);
+    const res = await fetch(`${BASE}/api/profile/cv`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: form,
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      throw new ApiError(data?.code ?? 'error', data?.message ?? `HTTP ${res.status}`);
+    }
+    return res.json().catch(() => null);
+  },
+  removeCv: () => call<unknown>('DELETE', '/api/profile/cv'),
+  downloadUploadedCv: (userId: string) => downloadBlob(`/api/profiles/${userId}/cv`, 'cv.pdf'),
+  generateCv: (format: 'pdf' | 'docx') =>
+    downloadBlob(`/api/profile/cv/generate?format=${format}`, `cv.${format}`),
   discovery: (params: URLSearchParams) =>
     call<DiscoveryCardDto[]>('GET', `/api/discovery?${params.toString()}`),
   matches: () => call<DiscoveryCardDto[]>('GET', '/api/discovery/matches'),
