@@ -10,6 +10,7 @@ public static class Actions
     public const string ProfileEditOwn = "profile.editOwn";
     public const string SkillsManageOwn = "skills.manageOwn";
     public const string PortfolioManageOwn = "portfolio.manageOwn";
+    public const string CvManageOwn = "cv.manageOwn";
     public const string DiscoverySearch = "discovery.search";
     public const string DiscoveryMatches = "discovery.matches";
     public const string RequestsCreate = "requests.create";
@@ -37,7 +38,7 @@ public static class PermissionCatalog
     public static readonly IReadOnlyList<string> UserActions =
     [
         Actions.ProfileViewOwn, Actions.ProfileEditOwn, Actions.SkillsManageOwn,
-        Actions.PortfolioManageOwn, Actions.DiscoverySearch, Actions.DiscoveryMatches,
+        Actions.PortfolioManageOwn, Actions.CvManageOwn, Actions.DiscoverySearch, Actions.DiscoveryMatches,
         Actions.RequestsCreate, Actions.RequestsViewOwn, Actions.RequestsCancelOwn,
         Actions.RequestsCompleteOwn, Actions.OffersCreate, Actions.OffersRespond,
         Actions.MessagesSend, Actions.MessagesView, Actions.NotificationsViewOwn,
