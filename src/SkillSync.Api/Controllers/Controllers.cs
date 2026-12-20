@@ -26,7 +26,7 @@ public sealed class AuthController(AuthService auth) : ApiControllerBase
 
 [ApiController]
 [Route("api")]
-public sealed class ProfilesController(ProfileService profiles, DiscoveryService discovery) : ApiControllerBase
+public sealed class ProfilesController(ProfileService profiles, DiscoveryService discovery, PortfolioService portfolio) : ApiControllerBase
 {
     [HttpGet("skills")]
     [RequireAction(Actions.DiscoverySearch)]
@@ -62,6 +62,94 @@ public sealed class ProfilesController(ProfileService profiles, DiscoveryService
     [RequireAction(Actions.PortfolioManageOwn)]
     public async Task<IActionResult> RemovePortfolio(Guid id, CancellationToken ct)
         => FromResult(await profiles.RemovePortfolioItemAsync(User.UserId(), id, ct));
+
+    [HttpPut("profile/portfolio/{id:guid}")]
+    [RequireAction(Actions.PortfolioManageOwn)]
+    public async Task<IActionResult> UpdatePortfolio(Guid id, UpsertPortfolioItemRequest req, CancellationToken ct)
+        => FromResult(await profiles.UpdatePortfolioItemAsync(User.UserId(), id, req, ct));
+
+    [HttpPost("profile/portfolio/reorder")]
+    [RequireAction(Actions.PortfolioManageOwn)]
+    public async Task<IActionResult> ReorderPortfolio(ReorderRequest req, CancellationToken ct)
+        => FromResult(await portfolio.ReorderPortfolioAsync(User.UserId(), req, ct));
+
+    [HttpPost("profile/portfolio/{id:guid}/pin")]
+    [RequireAction(Actions.PortfolioManageOwn)]
+    public async Task<IActionResult> PinPortfolio(Guid id, CancellationToken ct)
+        => FromResult(await portfolio.SetPinnedAsync(User.UserId(), id, true, ct));
+
+    [HttpDelete("profile/portfolio/{id:guid}/pin")]
+    [RequireAction(Actions.PortfolioManageOwn)]
+    public async Task<IActionResult> UnpinPortfolio(Guid id, CancellationToken ct)
+        => FromResult(await portfolio.SetPinnedAsync(User.UserId(), id, false, ct));
+
+    [HttpPut("profile/layout")]
+    [RequireAction(Actions.PortfolioManageOwn)]
+    public async Task<IActionResult> UpdateLayout(UpdateProfileLayoutRequest req, CancellationToken ct)
+        => FromResult(await portfolio.UpdateLayoutAsync(User.UserId(), req, ct));
+
+    [HttpGet("p/{slug}")]
+    [RequireAction(Actions.DiscoverySearch)]
+    public async Task<IActionResult> PublicBySlug(string slug, CancellationToken ct)
+        => FromResult(await portfolio.GetBySlugAsync(User.UserId(), slug, ct));
+
+    [HttpPost("profile/experiences")]
+    [RequireAction(Actions.PortfolioManageOwn)]
+    public async Task<IActionResult> AddExperience(UpsertExperienceRequest req, CancellationToken ct)
+        => FromResult(await portfolio.AddExperienceAsync(User.UserId(), req, ct));
+
+    [HttpPut("profile/experiences/{id:guid}")]
+    [RequireAction(Actions.PortfolioManageOwn)]
+    public async Task<IActionResult> UpdateExperience(Guid id, UpsertExperienceRequest req, CancellationToken ct)
+        => FromResult(await portfolio.UpdateExperienceAsync(User.UserId(), id, req, ct));
+
+    [HttpDelete("profile/experiences/{id:guid}")]
+    [RequireAction(Actions.PortfolioManageOwn)]
+    public async Task<IActionResult> RemoveExperience(Guid id, CancellationToken ct)
+        => FromResult(await portfolio.RemoveExperienceAsync(User.UserId(), id, ct));
+
+    [HttpPost("profile/experiences/reorder")]
+    [RequireAction(Actions.PortfolioManageOwn)]
+    public async Task<IActionResult> ReorderExperiences(ReorderRequest req, CancellationToken ct)
+        => FromResult(await portfolio.ReorderExperiencesAsync(User.UserId(), req, ct));
+
+    [HttpPost("profile/cv")]
+    [RequireAction(Actions.CvManageOwn)]
+    [RequestSizeLimit(6 * 1024 * 1024)]
+    public async Task<IActionResult> UploadCv(IFormFile file, CancellationToken ct)
+    {
+        if (file is null || file.Length == 0)
+            return BadRequest(new { code = "validation", message = "اختر ملف السيرة الذاتية" });
+        using var stream = new MemoryStream();
+        await file.CopyToAsync(stream, ct);
+        return FromResult(await portfolio.UploadCvAsync(
+            User.UserId(), file.FileName, file.ContentType, stream.ToArray(), ct));
+    }
+
+    [HttpDelete("profile/cv")]
+    [RequireAction(Actions.CvManageOwn)]
+    public async Task<IActionResult> RemoveCv(CancellationToken ct)
+        => FromResult(await portfolio.RemoveCvAsync(User.UserId(), ct));
+
+    [HttpGet("profiles/{userId:guid}/cv")]
+    [RequireAction(Actions.DiscoverySearch)]
+    public async Task<IActionResult> DownloadCv(Guid userId, CancellationToken ct)
+    {
+        var cv = await portfolio.DownloadUploadedCvAsync(userId, ct);
+        return cv is null
+            ? NotFound(new { code = "not_found", message = "لا توجد سيرة ذاتية مرفوعة" })
+            : File(cv.Value.Data, "application/pdf", cv.Value.FileName);
+    }
+
+    [HttpGet("profile/cv/generate")]
+    [RequireAction(Actions.CvManageOwn)]
+    public async Task<IActionResult> GenerateCv([FromQuery] string format, CancellationToken ct)
+    {
+        var result = await portfolio.GenerateCvAsync(User.UserId(), format ?? "pdf", ct);
+        return result.IsSuccess
+            ? File(result.Value.Data, result.Value.ContentType, result.Value.FileName)
+            : FromResult(result);
+    }
 
     [HttpGet("discovery")]
     [RequireAction(Actions.DiscoverySearch)]
