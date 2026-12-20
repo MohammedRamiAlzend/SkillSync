@@ -8,8 +8,9 @@ public sealed record UserDto(Guid Id, string Username, string Email, string Disp
 public sealed record UpdateProfileRequest(string DisplayName, string City, string Bio, string AvatarColor);
 public sealed record SkillDto(Guid Id, string NameAr, string NameEn, string Category);
 public sealed record UserSkillDto(Guid Id, Guid SkillId, string NameAr, string NameEn, string Category,
-    string Direction, string Level, string Description);
-public sealed record UpsertUserSkillRequest(Guid SkillId, string Direction, string Level, string Description);
+    string Direction, string Level, string Description, decimal? IndicativePrice, string? PriceCurrency);
+public sealed record UpsertUserSkillRequest(Guid SkillId, string Direction, string Level, string Description,
+    decimal? IndicativePrice = null, string? PriceCurrency = null);
 public sealed record PortfolioItemDto(Guid Id, string Title, string Description, string ImageUrl, string LinkUrl);
 public sealed record UpsertPortfolioItemRequest(string Title, string Description, string ImageUrl, string LinkUrl);
 public sealed record PublicProfileDto(UserDto User, IReadOnlyList<UserSkillDto> Offered, IReadOnlyList<UserSkillDto> Wanted,
@@ -17,14 +18,19 @@ public sealed record PublicProfileDto(UserDto User, IReadOnlyList<UserSkillDto> 
 public sealed record DiscoveryCardDto(UserDto User, IReadOnlyList<UserSkillDto> Offered, IReadOnlyList<UserSkillDto> Wanted,
     int MatchScore, string MatchReason);
 public sealed record CreateRequestRequest(Guid SkillId, string Title, string Description, string ExchangeOffer,
-    string City, Guid? TargetProviderId);
+    string City, Guid? TargetProviderId, string CompensationType = "Exchange",
+    decimal? BudgetAmount = null, string? BudgetCurrency = null);
 public sealed record RequestDto(Guid Id, Guid RequesterId, string RequesterName, Guid? TargetProviderId,
     Guid SkillId, string SkillNameAr, string SkillNameEn, string Title, string Description, string ExchangeOffer,
     string City, string Status, Guid? ProviderId, string? ProviderName, int OffersCount, DateTime CreatedAtUtc,
-    DateTime? CompletedAtUtc);
-public sealed record CreateOfferRequest(string Message, string ExchangeTerms);
+    DateTime? CompletedAtUtc, string CompensationType, decimal? BudgetAmount, string? BudgetCurrency,
+    decimal? AgreedAmount, string? AgreedCurrency, string AgreedExchangeTerms,
+    bool RequesterConfirmed, bool ProviderConfirmed);
+public sealed record CreateOfferRequest(string Message, string ExchangeTerms,
+    string CompensationType = "Exchange", decimal? PriceAmount = null, string? PriceCurrency = null);
 public sealed record OfferDto(Guid Id, Guid RequestId, Guid ProviderId, string ProviderName, string ProviderCity,
-    double ProviderRating, string Message, string ExchangeTerms, string Status, DateTime CreatedAtUtc);
+    double ProviderRating, string Message, string ExchangeTerms, string Status, DateTime CreatedAtUtc,
+    string CompensationType, decimal? PriceAmount, string? PriceCurrency);
 public sealed record RequestDetailDto(RequestDto Request, IReadOnlyList<OfferDto> Offers, bool CanMessage, bool CanRate, bool HasRated);
 public sealed record CancelRequestRequest(string Reason);
 public sealed record SendMessageRequest(string Body);
