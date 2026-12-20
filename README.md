@@ -30,8 +30,13 @@ matching, requests, offers, messaging, ratings and moderation.
 
   ![Suggested matches](screenshots/03-matches.png)
 
-- **Requests & offers** — open a request (or direct it to one provider),
-  compare offers, accept one (the rest are rejected), complete or cancel
+- **Requests & offers (tender)** — open a request (or direct it to one
+  provider) with an optional offer deadline after which bidding closes;
+  offers are sealed (each provider sees only their own), carry a price or
+  exchange terms plus delivery time and terms, and reach the requester
+  ranked by price, rating and delivery time. Matching providers are
+  notified on publish, the requester on every offer, and losers on award.
+  Accept one (the rest are rejected), complete or cancel
   with explicit states.
 - **Exchange or paid** — compensation per request: skill exchange, money
   (SYP or USD), or either. Providers show indicative skill prices, paid
