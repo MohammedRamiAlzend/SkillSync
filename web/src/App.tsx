@@ -8,6 +8,32 @@ import {
 import { dict, type Lang } from './i18n/translations';
 import { Avatar, Field, Modal, SkillChips, Stars, StatusBadge } from './components/ui';
 
+type T = (typeof dict)['ar'];
+
+export function money(amount: number | null, currency: string | null, lang: Lang, t: T): string {
+  if (amount === null) return '';
+  const formatted = new Intl.NumberFormat(lang === 'ar' ? 'ar-SY' : 'en-US',
+    { maximumFractionDigits: amount % 1 === 0 ? 0 : 2 }).format(amount);
+  return `${formatted} ${currency === 'Usd' ? t.usd : t.syp}`;
+}
+
+function CompensationLine({ r, lang, t }: { r: RequestDto; lang: Lang; t: T }) {
+  return (
+    <>
+      {r.compensationType !== 'Exchange' && r.budgetAmount !== null && (
+        <p className="exchange money-line"><b>{t.budget}:</b> {money(r.budgetAmount, r.budgetCurrency, lang, t)}
+          {r.compensationType === 'Either' && <> · {t.compEither}</>}</p>
+      )}
+      {r.compensationType === 'Money' && r.budgetAmount === null && (
+        <p className="exchange money-line"><b>{t.compMoney}</b></p>
+      )}
+      {r.exchangeOffer && r.compensationType !== 'Money' && (
+        <p className="exchange"><b>{t.inExchange}:</b> {r.exchangeOffer}</p>
+      )}
+    </>
+  );
+}
+
 type View =
   | { name: 'discover' } | { name: 'matches' } | { name: 'open' }
   | { name: 'mine' } | { name: 'profile'; userId: string }
@@ -169,7 +195,6 @@ export default function App() {
   );
 }
 
-type T = typeof dict.ar;
 
 function Hero({ t, onStart }: { t: T; onStart: () => void }) {
   const ledger: [string, string, string, string][] = [
@@ -405,7 +430,7 @@ function RequestCard({ r, lang, t, openRequest }: {
         {' '}· {r.offersCount} {t.offersCount}
       </p>
       <p>{r.description}</p>
-      {r.exchangeOffer && <p className="exchange"><b>{t.inExchange}:</b> {r.exchangeOffer}</p>}
+      <CompensationLine r={r} lang={lang} t={t} />
     </article>
   );
 }
@@ -449,13 +474,17 @@ function NewRequestModal({ lang, t, skills, target, onClose, onCreated, fail }: 
   target?: { id: string; name: string } | null;
   onClose: () => void; onCreated: (id: string) => void; fail: (e: unknown) => void;
 }) {
-  const [form, setForm] = useState({ skillId: '', title: '', description: '', exchangeOffer: '', city: '' });
+  const [form, setForm] = useState({ skillId: '', title: '', description: '', exchangeOffer: '', city: '', compensationType: 'Exchange', budgetAmount: '', budgetCurrency: 'Syp' });
   const set = (k: string, v: string) => setForm({ ...form, [k]: v });
   const submit = async () => {
     try {
       const created = await api.createRequest({
-        ...form, skillId: form.skillId || skills[0]?.id,
+        skillId: form.skillId || skills[0]?.id, title: form.title,
+        description: form.description, exchangeOffer: form.exchangeOffer, city: form.city,
         targetProviderId: target?.id ?? null,
+        compensationType: form.compensationType,
+        budgetAmount: form.budgetAmount ? Number(form.budgetAmount) : null,
+        budgetCurrency: form.budgetAmount ? form.budgetCurrency : null,
       });
       onCreated(created.id);
     } catch (e) { fail(e); }
@@ -474,9 +503,33 @@ function NewRequestModal({ lang, t, skills, target, onClose, onCreated, fail }: 
         <Field label={t.description}>
           <textarea rows={3} value={form.description} onChange={(e) => set('description', e.target.value)} />
         </Field>
-        <Field label={t.exchangeOffer}>
-          <input value={form.exchangeOffer} onChange={(e) => set('exchangeOffer', e.target.value)} />
+        <Field label={t.compensationType}>
+          <select value={form.compensationType} onChange={(e) => set('compensationType', e.target.value)}>
+            <option value="Exchange">{t.compExchange}</option>
+            <option value="Money">{t.compMoney}</option>
+            <option value="Either">{t.compEither}</option>
+          </select>
         </Field>
+        {form.compensationType !== 'Money' && (
+          <Field label={t.exchangeOffer}>
+            <input value={form.exchangeOffer} onChange={(e) => set('exchangeOffer', e.target.value)} />
+          </Field>
+        )}
+        {form.compensationType !== 'Exchange' && (
+          <div className="inline-fields">
+            <Field label={t.budget}>
+              <input type="number" min="0" inputMode="numeric" value={form.budgetAmount}
+                onChange={(e) => set('budgetAmount', e.target.value)} />
+            </Field>
+            <Field label={t.currency}>
+              <select value={form.budgetCurrency} onChange={(e) => set('budgetCurrency', e.target.value)}>
+                <option value="Syp">{t.syp}</option>
+                <option value="Usd">{t.usd}</option>
+              </select>
+            </Field>
+          </div>
+        )}
+        {form.compensationType !== 'Exchange' && <p className="paid-note">{t.paidOutside}</p>}
         <Field label={t.city}><input value={form.city} onChange={(e) => set('city', e.target.value)} /></Field>
         <button className="primary-btn" onClick={submit}>{t.create}</button>
       </div>
@@ -544,10 +597,14 @@ function PublicProfile({ lang, t, skills, userId, me, fail, notify, openRequest 
         <div><span className="row-label">{t.wants}</span>
           <SkillChips skills={profile.wanted} lang={lang} tone="want" /></div>
       </div>
-      {profile.offered.some((s) => s.description) && (
+      {profile.offered.some((s) => s.description || s.indicativePrice !== null) && (
         <ul className="offered-details">
-          {profile.offered.filter((s) => s.description).map((s) => (
-            <li key={s.id}><b>{lang === 'ar' ? s.nameAr : s.nameEn}</b> — {s.description}</li>
+          {profile.offered.filter((s) => s.description || s.indicativePrice !== null).map((s) => (
+            <li key={s.id}><b>{lang === 'ar' ? s.nameAr : s.nameEn}</b>
+              {s.description && <> — {s.description}</>}
+              {s.indicativePrice !== null && (
+                <span className="price-tag">{t.fromPrice} {money(s.indicativePrice, s.priceCurrency, lang, t)}</span>
+              )}</li>
           ))}
         </ul>
       )}
@@ -624,7 +681,7 @@ function MyProfile({ lang, t, skills, me, fail, notify, onUserChange }: {
 }) {
   const [profile, setProfile] = useState<PublicProfileDto | null>(null);
   const [form, setForm] = useState({ displayName: me.displayName, city: me.city, bio: me.bio, avatarColor: me.avatarColor });
-  const [skillForm, setSkillForm] = useState({ skillId: '', direction: 'Offered', level: 'Intermediate', description: '' });
+  const [skillForm, setSkillForm] = useState({ skillId: '', direction: 'Offered', level: 'Intermediate', description: '', indicativePrice: '', priceCurrency: 'Syp' });
   const [workForm, setWorkForm] = useState({ title: '', description: '', imageUrl: '', linkUrl: '' });
   const load = useCallback(() => { api.profile(me.id).then(setProfile).catch(fail); }, [me.id, fail]);
   useEffect(() => { load(); }, [load]);
@@ -686,9 +743,32 @@ function MyProfile({ lang, t, skills, me, fail, notify, onUserChange }: {
             <input value={skillForm.description}
               onChange={(e) => setSkillForm({ ...skillForm, description: e.target.value })} />
           </Field>
+          {skillForm.direction === 'Offered' && (
+            <div className="inline-fields">
+              <Field label={t.indicativePrice}>
+                <input type="number" min="0" inputMode="numeric" value={skillForm.indicativePrice}
+                  placeholder={t.priceOptionalHint}
+                  onChange={(e) => setSkillForm({ ...skillForm, indicativePrice: e.target.value })} />
+              </Field>
+              <Field label={t.currency}>
+                <select value={skillForm.priceCurrency}
+                  onChange={(e) => setSkillForm({ ...skillForm, priceCurrency: e.target.value })}>
+                  <option value="Syp">{t.syp}</option>
+                  <option value="Usd">{t.usd}</option>
+                </select>
+              </Field>
+            </div>
+          )}
           <button className="primary-btn" onClick={async () => {
             try {
-              await api.upsertSkill({ ...skillForm, skillId: skillForm.skillId || skills[0]?.id });
+              await api.upsertSkill({
+                skillId: skillForm.skillId || skills[0]?.id, direction: skillForm.direction,
+                level: skillForm.level, description: skillForm.description,
+                indicativePrice: skillForm.direction === 'Offered' && skillForm.indicativePrice
+                  ? Number(skillForm.indicativePrice) : null,
+                priceCurrency: skillForm.direction === 'Offered' && skillForm.indicativePrice
+                  ? skillForm.priceCurrency : null,
+              });
               notify(t.success); load();
             } catch (e) { fail(e); }
           }}>{t.add}</button>
@@ -723,6 +803,7 @@ function MyProfile({ lang, t, skills, me, fail, notify, onUserChange }: {
               <div key={s.id} className="manage-row">
                 <span className={`chip chip-${s.direction === 'Offered' ? 'offer' : 'want'}`}>
                   {s.direction === 'Offered' ? t.offers : t.wants}: {lang === 'ar' ? s.nameAr : s.nameEn}
+                  {s.indicativePrice !== null && <> · {money(s.indicativePrice, s.priceCurrency, lang, t)}</>}
                 </span>
                 <button className="ghost-btn small" onClick={async () => {
                   try { await api.removeSkill(s.id); load(); } catch (e) { fail(e); }
@@ -757,7 +838,7 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
 }) {
   const [detail, setDetail] = useState<RequestDetailDto | null>(null);
   const [messages, setMessages] = useState<MessageDto[]>([]);
-  const [offerForm, setOfferForm] = useState({ message: '', exchangeTerms: '' });
+  const [offerForm, setOfferForm] = useState({ message: '', exchangeTerms: '', compensationType: 'Exchange', priceAmount: '', priceCurrency: 'Syp' });
   const [draft, setDraft] = useState('');
   const [stars, setStars] = useState(5);
   const [comment, setComment] = useState('');
@@ -797,12 +878,31 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
         )}
       </p>
       <p>{r.description}</p>
-      {r.exchangeOffer && <p className="exchange"><b>{t.inExchange}:</b> {r.exchangeOffer}</p>}
+      <CompensationLine r={r} lang={lang} t={t} />
+      {(r.agreedAmount !== null || r.agreedExchangeTerms) && (
+        <div className="agreed-box">
+          <b>{r.agreedAmount !== null ? t.agreedAmount : t.agreedTerms}:</b>{' '}
+          {r.agreedAmount !== null
+            ? money(r.agreedAmount, r.agreedCurrency, lang, t)
+            : r.agreedExchangeTerms}
+          {r.agreedAmount !== null && <p className="paid-note">{t.paidOutside}</p>}
+          {(r.requesterConfirmed || r.providerConfirmed) && (
+            <p className="muted small">
+              {r.requesterConfirmed && r.providerConfirmed ? t.bothConfirmed
+                : (isRequester ? r.requesterConfirmed : r.providerConfirmed)
+                  ? t.confirmedByMe : t.waitingOtherConfirm}
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="actions-row">
         {(isRequester || isProvider) && r.status === 'InProgress' && (
-          <button className="primary-btn" onClick={() => act(() => api.completeRequest(id))}>
-            {t.complete}
+          <button className="primary-btn"
+            disabled={isRequester ? r.requesterConfirmed : r.providerConfirmed}
+            onClick={() => act(() => api.completeRequest(id))}>
+            {(isRequester ? r.requesterConfirmed : r.providerConfirmed)
+              ? t.confirmedByMe : t.confirmReceipt}
           </button>
         )}
         {(isRequester || (isProvider && r.status === 'Open')) && r.status !== 'Completed'
@@ -821,13 +921,49 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
               <textarea rows={2} value={offerForm.message}
                 onChange={(e) => setOfferForm({ ...offerForm, message: e.target.value })} />
             </Field>
-            <Field label={t.exchangeTerms}>
-              <input value={offerForm.exchangeTerms}
-                onChange={(e) => setOfferForm({ ...offerForm, exchangeTerms: e.target.value })} />
-            </Field>
+            {r.compensationType === 'Either' && (
+              <Field label={t.compensationType}>
+                <select value={offerForm.compensationType}
+                  onChange={(e) => setOfferForm({ ...offerForm, compensationType: e.target.value })}>
+                  <option value="Exchange">{t.compExchange}</option>
+                  <option value="Money">{t.compMoney}</option>
+                </select>
+              </Field>
+            )}
+            {(r.compensationType === 'Money'
+              || (r.compensationType === 'Either' && offerForm.compensationType === 'Money')) ? (
+              <>
+                <div className="inline-fields">
+                  <Field label={t.yourPrice}>
+                    <input type="number" min="0" inputMode="numeric" value={offerForm.priceAmount}
+                      onChange={(e) => setOfferForm({ ...offerForm, priceAmount: e.target.value })} />
+                  </Field>
+                  <Field label={t.currency}>
+                    <select value={offerForm.priceCurrency}
+                      onChange={(e) => setOfferForm({ ...offerForm, priceCurrency: e.target.value })}>
+                      <option value="Syp">{t.syp}</option>
+                      <option value="Usd">{t.usd}</option>
+                    </select>
+                  </Field>
+                </div>
+                <p className="paid-note">{t.paidOutside}</p>
+              </>
+            ) : (
+              <Field label={t.exchangeTerms}>
+                <input value={offerForm.exchangeTerms}
+                  onChange={(e) => setOfferForm({ ...offerForm, exchangeTerms: e.target.value })} />
+              </Field>
+            )}
             <button className="primary-btn" onClick={() => act(async () => {
-              await api.createOffer(id, offerForm);
-              setOfferForm({ message: '', exchangeTerms: '' });
+              const comp = r.compensationType === 'Money' ? 'Money'
+                : r.compensationType === 'Exchange' ? 'Exchange' : offerForm.compensationType;
+              await api.createOffer(id, {
+                message: offerForm.message, exchangeTerms: offerForm.exchangeTerms,
+                compensationType: comp,
+                priceAmount: comp === 'Money' && offerForm.priceAmount ? Number(offerForm.priceAmount) : null,
+                priceCurrency: comp === 'Money' ? offerForm.priceCurrency : null,
+              });
+              setOfferForm({ message: '', exchangeTerms: '', compensationType: 'Exchange', priceAmount: '', priceCurrency: 'Syp' });
             })}>{t.sendOffer}</button>
           </div>
         </div>
@@ -847,7 +983,9 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
                   <Stars value={o.providerRating} />
                   <StatusBadge status={o.status} t={t} />
                   <p>{o.message}</p>
-                  {o.exchangeTerms && <p className="exchange"><b>{t.inExchange}:</b> {o.exchangeTerms}</p>}
+                  {o.priceAmount !== null
+                    ? <p className="exchange money-line"><b>{t.yourPrice}:</b> {money(o.priceAmount, o.priceCurrency, lang, t)}</p>
+                    : o.exchangeTerms && <p className="exchange"><b>{t.inExchange}:</b> {o.exchangeTerms}</p>}
                 </div>
                 <div className="actions-row">
                   {isRequester && o.status === 'Pending' && r.status === 'Open' && (

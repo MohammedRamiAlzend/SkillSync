@@ -397,3 +397,17 @@ h1, h2, h3 { font-family: var(--font-display); color: var(--pine-deep); line-hei
   .step { grid-template-columns: 42px 1fr; gap: 12px; }
   .user-chip span { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
+
+/* ---------- paid compensation ---------- */
+.money-line { font-variant-numeric: tabular-nums; }
+.price-tag {
+  display: inline-block; margin-inline-start: 8px; padding: 1px 8px;
+  border: 1px solid var(--brass, #a97a24); border-radius: 999px;
+  font-size: .82em; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.agreed-box {
+  border: 1px solid var(--line, #ded8c8); border-inline-start: 3px solid var(--brass, #a97a24);
+  border-radius: var(--radius-s, 6px); padding: 10px 14px; margin: 12px 0;
+  background: var(--surface, #fffdf8); font-variant-numeric: tabular-nums;
+}
+.paid-note { font-size: .86em; opacity: .82; margin: 6px 0 0; line-height: 1.6; }
