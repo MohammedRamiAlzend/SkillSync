@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using SkillSync.Application.Abstractions;
+using SkillSync.Infrastructure.Documents;
 using SkillSync.Infrastructure.Persistence;
 using SkillSync.Infrastructure.Security;
 using SkillSync.Infrastructure.Seeding;
@@ -29,6 +30,7 @@ public static class DependencyInjection
         services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
         services.AddScoped<IJwtTokenService, JwtTokenService>();
         services.AddScoped<DemoSeeder>();
+        services.AddSingleton<ICvGenerator, CvGenerator>();
         return services;
     }
 }
