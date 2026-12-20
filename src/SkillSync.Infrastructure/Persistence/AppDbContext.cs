@@ -9,6 +9,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<Skill> Skills => Set<Skill>();
     public DbSet<UserSkill> UserSkills => Set<UserSkill>();
     public DbSet<PortfolioItem> PortfolioItems => Set<PortfolioItem>();
+    public DbSet<Experience> Experiences => Set<Experience>();
     public DbSet<ServiceRequest> ServiceRequests => Set<ServiceRequest>();
     public DbSet<Offer> Offers => Set<Offer>();
     public DbSet<Message> Messages => Set<Message>();
@@ -29,6 +30,27 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(u => u.DisplayName).HasMaxLength(100);
             e.Property(u => u.City).HasMaxLength(80);
             e.Property(u => u.Bio).HasMaxLength(1000);
+            e.HasIndex(u => u.PublicSlug).IsUnique();
+            e.Property(u => u.PublicSlug).HasMaxLength(40);
+            e.Property(u => u.ProfessionalTitle).HasMaxLength(120);
+            e.Property(u => u.Phone).HasMaxLength(30);
+            e.Property(u => u.SectionOrder).HasMaxLength(120);
+            e.Property(u => u.HiddenSections).HasMaxLength(120);
+            e.Property(u => u.CvFileName).HasMaxLength(200);
+        });
+        modelBuilder.Entity<PortfolioItem>(e =>
+        {
+            e.HasIndex(p => new { p.UserId, p.IsPinned, p.SortOrder });
+            e.Property(p => p.Title).HasMaxLength(200);
+            e.Property(p => p.Description).HasMaxLength(2000);
+            e.Property(p => p.RelatedSkillIds).HasMaxLength(400);
+        });
+        modelBuilder.Entity<Experience>(e =>
+        {
+            e.HasIndex(x => new { x.UserId, x.SortOrder });
+            e.Property(x => x.Title).HasMaxLength(150);
+            e.Property(x => x.Organization).HasMaxLength(150);
+            e.Property(x => x.Description).HasMaxLength(2000);
         });
         modelBuilder.Entity<Skill>(e =>
         {
@@ -52,12 +74,15 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(r => r.BudgetAmount).HasPrecision(18, 2);
             e.Property(r => r.AgreedAmount).HasPrecision(18, 2);
             e.HasIndex(r => r.CompensationType);
+            e.HasIndex(r => new { r.Status, r.OfferDeadlineUtc });
         });
         modelBuilder.Entity<Offer>(e =>
         {
             e.HasIndex(o => new { o.RequestId, o.ProviderId });
             e.Property(o => o.Message).HasMaxLength(2000);
             e.Property(o => o.PriceAmount).HasPrecision(18, 2);
+            e.Property(o => o.Terms).HasMaxLength(1000);
+            e.Property(o => o.ExchangeTerms).HasMaxLength(1000);
         });
         modelBuilder.Entity<Message>(e =>
         {
