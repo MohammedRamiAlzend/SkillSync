@@ -45,3 +45,22 @@ public interface ISystemLogWriter
 {
     Task WriteAsync(SystemLog log, CancellationToken ct = default);
 }
+
+/// <summary>Data the ATS CV is generated from — profile data only, contact
+/// details included only when the owner enabled showing them.</summary>
+public sealed record CvData(
+    string DisplayName, string ProfessionalTitle, string City, string PublicSlug,
+    string? Email, string? Phone, string Summary,
+    IReadOnlyList<string> Skills, IReadOnlyList<CvExperience> Experiences,
+    IReadOnlyList<CvWork> Works, double AverageRating, int RatingsCount, int CompletedCount);
+public sealed record CvExperience(string Title, string Organization, string Location,
+    string Period, string Description);
+public sealed record CvWork(string Title, string Description, string LinkUrl);
+
+/// <summary>Generates an ATS-friendly CV (plain text layer, standard headings,
+/// no tables, no images) as PDF and editable Word.</summary>
+public interface ICvGenerator
+{
+    byte[] GeneratePdf(CvData data);
+    byte[] GenerateDocx(CvData data);
+}
