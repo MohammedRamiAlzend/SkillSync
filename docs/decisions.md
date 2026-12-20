@@ -125,3 +125,16 @@ licensing**. Everything else from the gap list was built:
   (`app.skillsync.mobile`), pine/brass icons and splash, status-bar wiring;
   runbook in `web/MOBILE-README.md`. Native compilation, release signing,
   store listing and push notifications remain open gates.
+
+## Logo (approved by Rami, 2026-12-20)
+
+The mark is **«مدار التبادل بذيل مدبّب»** (exchange orbit with tapered
+tails): two tapered arcs orbit one centre, each led by a round head, so
+exchange/sync reads from the rotation itself — no arrows. Pine `#173f35`
+and brass `#a97a24`; on dark pine the reversed variant uses paper
+`#f5f3ec` and light brass `#c79a3d`. Rami chose it after rejecting the
+interlocking-rings, stepped-S and arrow variants; the tapered tail was his
+suggestion. Applied to the favicon, topbar and landing ledger
+(`LogoMark` in `web/src/components/ui.tsx`), Capacitor Android/iOS icons
+and splash at every size, and `web/resources` sources. Source SVG:
+`web/public/logo.svg`.

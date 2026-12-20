@@ -1,4 +1,6 @@
-# SkillSync ⇄
+<p align="center"><img src="web/public/logo.svg" alt="SkillSync logo — exchange orbit" width="110" /></p>
+
+# SkillSync
 
 **Offer a skill, request a skill — by exchange or for an agreed amount.**
 

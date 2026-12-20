@@ -62,9 +62,7 @@ h1, h2, h3 { font-family: var(--font-display); color: var(--pine-deep); line-hei
 }
 .brand { display: flex; gap: 11px; align-items: center; cursor: pointer; padding: 10px 0; background: none; border: 0; color: inherit; text-align: start; }
 .brand-mark {
-  background: var(--brass); color: var(--pine-deep);
-  width: 40px; height: 40px; display: grid; place-items: center;
-  border-radius: var(--radius-m);
+  width: 42px; height: 42px; display: grid; place-items: center; flex: none;
 }
 .brand strong { font-family: var(--font-display); font-size: 1.32rem; font-weight: 700; display: block; line-height: 1.1; letter-spacing: .2px; }
 .brand small { color: #c9d4c9; font-size: .74rem; display: block; margin-top: 2px; }
