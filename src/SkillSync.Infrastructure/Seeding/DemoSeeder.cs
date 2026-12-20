@@ -58,7 +58,7 @@ public sealed class DemoSeeder(AppDbContext db, IPasswordHasher hasher)
         {
             Username = "admin", Email = "admin@skillsync.local",
             PasswordHash = hasher.Hash(AdminPassword), DisplayName = "مدير المنصة",
-            City = "دمشق", Bio = "حساب الإشراف على SkillSync", IsAdmin = true,
+            City = "دمشق", Bio = "حساب الإشراف على SkillSync", IsAdmin = true, PublicSlug = "admin",
             AvatarColor = "#7c3aed", CreatedAtUtc = now.AddDays(-60),
         };
         db.Users.Add(admin);
@@ -111,7 +111,7 @@ public sealed class DemoSeeder(AppDbContext db, IPasswordHasher hasher)
             {
                 Username = p.User, Email = $"{p.User}@example.com",
                 PasswordHash = hasher.Hash(DemoPassword), DisplayName = p.Name,
-                City = p.City, Bio = p.Bio, AvatarColor = p.Color,
+                City = p.City, Bio = p.Bio, AvatarColor = p.Color, PublicSlug = p.User,
                 CreatedAtUtc = now.AddDays(-45),
             };
             users[p.User] = user;
@@ -154,6 +154,60 @@ public sealed class DemoSeeder(AppDbContext db, IPasswordHasher hasher)
             new PortfolioItem { UserId = users["karim.video"].Id, Title = "إعلان مطعم 30 ثانية", Description = "تصوير ومونتاج وتلوين", ImageUrl = "https://placehold.co/800x500/ea580c/ffffff?text=Ad+Video", LinkUrl = "" },
             new PortfolioItem { UserId = users["rana.chef"].Id, Title = "سفرة عزيمة شامية", Description = "محاشي وكبة وحلويات لـ 15 شخصاً", ImageUrl = "https://placehold.co/800x500/b45309/ffffff?text=Shami+Table", LinkUrl = "" },
             new PortfolioItem { UserId = users["fadi.wood"].Id, Title = "مكتبة خشب جوز", Description = "تصميم وتنفيذ حسب مقاس الغرفة", ImageUrl = "https://placehold.co/800x500/92400e/ffffff?text=Walnut+Library", LinkUrl = "" });
+
+        // Customized public profiles (2026-12-20): varied layout, accent,
+        // cover, professional title, contact visibility and experience.
+        void Customize(string username, string title, string accent, string cover,
+            string order, string hidden, string phone, bool showEmail, bool showPhone)
+        {
+            var u = users[username];
+            u.ProfessionalTitle = title; u.AccentColor = accent; u.CoverImageUrl = cover;
+            u.SectionOrder = order; u.HiddenSections = hidden; u.Phone = phone;
+            u.ShowEmail = showEmail; u.ShowPhone = showPhone;
+        }
+        Customize("layla.design", "مصممة هويات بصرية وخط عربي", "#9d174d",
+            "https://placehold.co/1400x420/9d174d/ffffff?text=Layla+Design+Studio",
+            "portfolio,about,skills,experience,ratings", "", "+963 933 000 111", true, false);
+        Customize("omar.dev", "مطور ويب Full-Stack — React وASP.NET", "#1e3a5f",
+            "https://placehold.co/1400x420/1e3a5f/ffffff?text=Omar+Dev",
+            "about,experience,skills,portfolio,ratings", "", "+963 944 000 222", false, true);
+        Customize("sara.tutor", "مدرّسة رياضيات وفيزياء للبكالوريا", "#173f35", "",
+            "about,skills,experience,ratings,portfolio", "portfolio", "", false, false);
+        Customize("karim.video", "مونتير فيديو ومصور منتجات", "#7c2d12",
+            "https://placehold.co/1400x420/7c2d12/ffffff?text=Karim+Video",
+            "portfolio,skills,about,ratings,experience", "experience", "", true, false);
+        Customize("nour.write", "كاتبة محتوى وسير ذاتية ATS", "#a97a24", "",
+            "about,portfolio,experience,skills,ratings", "", "+963 955 000 333", true, true);
+
+        db.Experiences.AddRange(
+            new Experience { UserId = users["layla.design"].Id, Title = "مصممة هويات بصرية", Organization = "عمل حر", Location = "دمشق", StartYearMonth = "2020-03", IsCurrent = true, Description = "هويات كاملة لمقاهي ومتاجر محلية: شعار، خط عربي، تغليف ومواد سوشيال ميديا.", SortOrder = 0 },
+            new Experience { UserId = users["layla.design"].Id, Title = "مصممة جرافيك", Organization = "وكالة إعلان محلية", Location = "دمشق", StartYearMonth = "2018-06", EndYearMonth = "2020-02", Description = "منشورات وحملات مطبوعة ورقمية لعملاء تجزئة.", SortOrder = 1 },
+            new Experience { UserId = users["omar.dev"].Id, Title = "مطور ويب Full-Stack", Organization = "عمل حر", Location = "دمشق (عن بعد)", StartYearMonth = "2021-01", IsCurrent = true, Description = "مواقع ومتاجر بـ React وASP.NET Core مع دفع عند الاستلام ولوحات إدارة عربية.", SortOrder = 0 },
+            new Experience { UserId = users["omar.dev"].Id, Title = "مطور واجهات", Organization = "شركة برمجيات", Location = "دمشق", StartYearMonth = "2019-09", EndYearMonth = "2020-12", Description = "واجهات React لأنظمة إدارة داخلية.", SortOrder = 1 },
+            new Experience { UserId = users["sara.tutor"].Id, Title = "مدرّسة رياضيات وفيزياء", Organization = "دروس خصوصية وأونلاين", Location = "حلب", StartYearMonth = "2017-09", IsCurrent = true, Description = "تحضير بكالوريا علمي بخطط متابعة وتمارين محلولة أسبوعياً.", SortOrder = 0 },
+            new Experience { UserId = users["nour.write"].Id, Title = "كاتبة محتوى وسير ذاتية", Organization = "عمل حر", Location = "دمشق", StartYearMonth = "2022-02", IsCurrent = true, Description = "سير ذاتية عربي/إنجليزي متوافقة مع ATS ومقالات تسويقية.", SortOrder = 0 });
+
+        // Pinned works with related skills lead Layla's and Omar's profiles.
+        var laylaWorks = db.PortfolioItems.Local.Where(p => p.UserId == users["layla.design"].Id).ToList();
+        if (laylaWorks.Count >= 2)
+        {
+            laylaWorks[0].IsPinned = true; laylaWorks[0].SortOrder = 0;
+            laylaWorks[0].RelatedSkillIds = $"{S("Logo Design").Id},{S("UI Design").Id}";
+            laylaWorks[0].LinkUrl = "https://example.com/layla/cafe-identity";
+            laylaWorks[1].SortOrder = 1;
+            laylaWorks[1].RelatedSkillIds = S("Logo Design").Id.ToString();
+        }
+        var omarWork = db.PortfolioItems.Local.FirstOrDefault(p => p.UserId == users["omar.dev"].Id);
+        if (omarWork is not null)
+        {
+            omarWork.IsPinned = true;
+            omarWork.RelatedSkillIds = $"{S("Web Development").Id},{S("Python Programming").Id}";
+            omarWork.LinkUrl = "https://example.com/omar/eshop";
+        }
+        db.PortfolioItems.AddRange(
+            new PortfolioItem { UserId = users["layla.design"].Id, Title = "هوية مطعم شرقي", Description = "شعار وقائمة طعام وتغليف توصيل", ImageUrl = "https://placehold.co/800x500/a97a24/ffffff?text=Restaurant+Brand", LinkUrl = "", SortOrder = 2, RelatedSkillIds = S("Logo Design").Id.ToString() },
+            new PortfolioItem { UserId = users["nour.write"].Id, Title = "سيرة ذاتية لمهندس برمجيات", Description = "نسختان عربي وإنجليزي بقالب ATS", ImageUrl = "https://placehold.co/800x500/0891b2/ffffff?text=ATS+CV", LinkUrl = "", IsPinned = true, SortOrder = 0, RelatedSkillIds = S("CV Writing").Id.ToString() },
+            new PortfolioItem { UserId = users["karim.video"].Id, Title = "تصوير منتجات عطور", Description = "20 منتجاً بخلفية بيضاء لمتجر إلكتروني", ImageUrl = "https://placehold.co/800x500/ea580c/ffffff?text=Product+Shoot", LinkUrl = "", IsPinned = true, SortOrder = 0, RelatedSkillIds = $"{S("Photography").Id},{S("Video Editing").Id}" });
 
         ServiceRequest Req(string requester, string skill, string title, string desc, string exchange,
             string city, RequestStatus status, int daysAgo, string? provider = null, string? target = null,
@@ -215,9 +269,13 @@ public sealed class DemoSeeder(AppDbContext db, IPasswordHasher hasher)
         var open4 = Req("tarek.fit", "Video Editing", "مونتاج فيديوهات تمارين", "10 فيديوهات قصيرة لانستغرام مع ترجمة عربية على الشاشة.",
             "برنامج لياقة شخصي 8 أسابيع", "دمشق", RequestStatus.Open, 1, target: "karim.video");
 
+        open1.OfferDeadlineUtc = now.AddDays(3);
+        open2.OfferDeadlineUtc = now.AddDays(5);
+        open3.OfferDeadlineUtc = now.AddDays(-1); // bidding already closed
+        open4.OfferDeadlineUtc = now.AddDays(2);
         db.Offers.AddRange(
-            new Offer { RequestId = open1.Id, ProviderId = users["dina.social"].Id, Message = "أدير صفحتك بخطة محتوى شهرية وتصميم منشورات، وعندي خبرة مع مطابخ منزلية.", ExchangeTerms = "حلويات أسبوعية تكفيني تماماً", Status = OfferStatus.Pending, CreatedAtUtc = now.AddDays(-1) },
-            new Offer { RequestId = open2.Id, ProviderId = users["dina.social"].Id, Message = "أبني لك حملة محلية بحلب تستهدف أصحاب البيوت الجديدة.", ExchangeTerms = "طاولة القهوة حلمي من زمان", Status = OfferStatus.Pending, CreatedAtUtc = now.AddHours(-20) },
+            new Offer { RequestId = open1.Id, ProviderId = users["dina.social"].Id, Message = "أدير صفحتك بخطة محتوى شهرية وتصميم منشورات، وعندي خبرة مع مطابخ منزلية.", ExchangeTerms = "حلويات أسبوعية تكفيني تماماً", DeliveryDays = 3, Terms = "منشور يومياً ورد على الرسائل مساءً، تقرير أسبوعي", Status = OfferStatus.Pending, CreatedAtUtc = now.AddDays(-1) },
+            new Offer { RequestId = open2.Id, ProviderId = users["dina.social"].Id, Message = "أبني لك حملة محلية بحلب تستهدف أصحاب البيوت الجديدة.", ExchangeTerms = "طاولة القهوة حلمي من زمان", DeliveryDays = 14, Terms = "حملة تجريبية أولى ثم تقييم النتائج معاً", Status = OfferStatus.Pending, CreatedAtUtc = now.AddHours(-20) },
             new Offer { RequestId = done1.Id, ProviderId = users["layla.design"].Id, Message = "أصمم الشعار مع 3 مقترحات أولية.", ExchangeTerms = "صفحة هبوط لمعرضي", Status = OfferStatus.Accepted, CreatedAtUtc = now.AddDays(-19) });
 
         void Rate(ServiceRequest r, string rater, string ratee, int stars, string comment, int daysAgo)
@@ -276,13 +334,16 @@ public sealed class DemoSeeder(AppDbContext db, IPasswordHasher hasher)
             "جلسة تصوير ساعة واحدة لصور الملف المهني والسيرة الذاتية.",
             "كتابة سيرتك الذاتية ومقال تعريفي", "دمشق",
             RequestStatus.Open, 2, null, null, CompensationType.Either, 350_000, Currency.Syp);
+        openPaid.OfferDeadlineUtc = now.AddDays(4);
+        openEither.OfferDeadlineUtc = now.AddDays(6);
         db.Offers.AddRange(
-            new Offer { RequestId = openPaid.Id, ProviderId = users["hadi.data"].Id, Message = "محاسبة كاملة مع تقرير شهري ولوحة مؤشرات.", CompensationType = CompensationType.Money, PriceAmount = 750_000, PriceCurrency = Currency.Syp, Status = OfferStatus.Pending, CreatedAtUtc = now.AddHours(-10) },
-            new Offer { RequestId = openEither.Id, ProviderId = users["karim.video"].Id, Message = "جلسة تصوير مع تعديل 10 صور مختارة.", CompensationType = CompensationType.Money, PriceAmount = 300_000, PriceCurrency = Currency.Syp, Status = OfferStatus.Pending, CreatedAtUtc = now.AddDays(-1) });
+            new Offer { RequestId = openPaid.Id, ProviderId = users["hadi.data"].Id, Message = "محاسبة كاملة مع تقرير شهري ولوحة مؤشرات.", CompensationType = CompensationType.Money, PriceAmount = 750_000, PriceCurrency = Currency.Syp, DeliveryDays = 30, Terms = "دفع شهري خارج المنصة، تقرير قبل يوم 5 من كل شهر", Status = OfferStatus.Pending, CreatedAtUtc = now.AddHours(-10) },
+            new Offer { RequestId = openEither.Id, ProviderId = users["karim.video"].Id, Message = "جلسة تصوير مع تعديل 10 صور مختارة.", CompensationType = CompensationType.Money, PriceAmount = 300_000, PriceCurrency = Currency.Syp, DeliveryDays = 2, Terms = "تسليم الصور المعدلة خلال يومين، إعادة جلسة إن لم تعجبك", Status = OfferStatus.Pending, CreatedAtUtc = now.AddDays(-1) });
 
         db.Notifications.AddRange(
             new Notification { UserId = users["rana.chef"].Id, Kind = NotificationKind.OfferReceived, Title = "عرض جديد على طلبك", Body = open1.Title, RelatedRequestId = open1.Id, CreatedAtUtc = now.AddDays(-1) },
             new Notification { UserId = users["karim.video"].Id, Kind = NotificationKind.System, Title = "طلب خدمة جديد موجّه إليك", Body = open4.Title, RelatedRequestId = open4.Id, CreatedAtUtc = now.AddDays(-1) },
+            new Notification { UserId = users["hadi.data"].Id, Kind = NotificationKind.TenderPublished, Title = "طلب جديد بمهارتك — قدّم عرضك", Body = openPaid.Title, RelatedRequestId = openPaid.Id, CreatedAtUtc = now.AddDays(-1) },
             new Notification { UserId = users["sara.tutor"].Id, Kind = NotificationKind.Message, Title = "رسالة جديدة", Body = progress.Title, RelatedRequestId = progress.Id, CreatedAtUtc = now.AddDays(-1) });
 
         db.Reports.Add(new Report
