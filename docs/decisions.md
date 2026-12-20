@@ -73,3 +73,15 @@ SQLite by default (zero-setup trial), SQL Server by configuration
 (`Database:Provider=SqlServer` + connection string). Schema is created on
 first Development run (`Database:AutoMigrate`) and demo data seeded when
 `Seed:DemoDataEnabled` is on (Development default).
+
+## Tender mechanism (settled by Rami, 2026-12-20)
+
+Open requests work as tenders. The requester may set an offer deadline
+(max 90 days); bidding closes automatically after it, while the requester
+can still award an existing offer. Offers are sealed: each provider sees
+only their own offer, never competitors' prices; the requester sees all,
+ranked by price, then provider rating, then promised delivery time. Every
+offer carries a delivery time in days and optional terms. Publishing an
+open request notifies providers who offer that skill; the requester is
+notified of every offer; on award, losing providers are notified that
+another offer was chosen.
