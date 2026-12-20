@@ -39,6 +39,7 @@ public sealed partial class AuthService(
             PasswordHash = hasher.Hash(req.Password),
             DisplayName = req.DisplayName.Trim(),
             City = req.City.Trim(),
+            PublicSlug = username,
             CreatedAtUtc = clock.UtcNow,
         };
         await users.AddAsync(user, ct);
@@ -65,14 +66,14 @@ public sealed partial class AuthService(
         var user = await users.GetByIdAsync(userId, ct);
         return user is null
             ? Result<UserDto>.Failure(ErrorCodes.NotFound, "المستخدم غير موجود")
-            : Result<UserDto>.Success(await mapping.ToUserDtoAsync(user, ct));
+            : Result<UserDto>.Success(await mapping.ToUserDtoAsync(user, ct, user.Id));
     }
 
     private async Task<AuthResponse> BuildAuthAsync(User user, CancellationToken ct)
     {
         var actions = PermissionCatalog.ForUser(user.IsAdmin);
         return new AuthResponse(jwt.CreateToken(user, actions),
-            await mapping.ToUserDtoAsync(user, ct), actions);
+            await mapping.ToUserDtoAsync(user, ct, user.Id), actions);
     }
 
     private static Result<AuthResponse> Fail(string message)

@@ -10,6 +10,7 @@ public sealed class ProfileService(
     IRepository<Skill> skills,
     IRepository<UserSkill> userSkills,
     IRepository<PortfolioItem> portfolio,
+    IRepository<Experience> experiences,
     IRepository<Rating> ratings,
     IRepository<Block> blocks,
     IUnitOfWork uow,
@@ -28,9 +29,14 @@ public sealed class ProfileService(
         if (user is null || (user.IsHidden && userId != viewerId))
             return Result<PublicProfileDto>.Failure(ErrorCodes.NotFound, "الملف غير موجود");
         var (offered, wanted) = await SkillsOfAsync(userId, ct);
+        var skillMap = skills.Query().ToDictionary(s => s.Id);
         var items = portfolio.Query().Where(p => p.UserId == userId)
-            .OrderByDescending(p => p.CreatedAtUtc).ToList()
-            .Select(Mapping.ToPortfolioDto).ToList();
+            .OrderByDescending(p => p.IsPinned).ThenBy(p => p.SortOrder)
+            .ThenByDescending(p => p.CreatedAtUtc).ToList()
+            .Select(p => Mapping.ToPortfolioDto(p, skillMap)).ToList();
+        var exps = experiences.Query().Where(e => e.UserId == userId)
+            .OrderBy(e => e.SortOrder).ThenByDescending(e => e.StartYearMonth).ToList()
+            .Select(PortfolioService.ToDto).ToList();
         var userRatings = ratings.Query().Where(r => r.RateeId == userId && !r.IsHidden)
             .OrderByDescending(r => r.CreatedAtUtc).Take(20).ToList();
         var ratingDtos = new List<RatingDto>();
@@ -39,7 +45,8 @@ public sealed class ProfileService(
                 await mapping.NameOfAsync(r.RaterId, ct), r.RateeId, r.Stars, r.Comment, r.CreatedAtUtc));
         var blocked = await blocks.AnyAsync(b => b.BlockerId == viewerId && b.BlockedId == userId, ct);
         return Result<PublicProfileDto>.Success(new PublicProfileDto(
-            await mapping.ToUserDtoAsync(user, ct), offered, wanted, items, ratingDtos, blocked));
+            await mapping.ToUserDtoAsync(user, ct, viewerId), offered, wanted, items, ratingDtos, blocked,
+            exps, PortfolioService.LayoutOf(user)));
     }
 
     public async Task<(List<UserSkillDto> Offered, List<UserSkillDto> Wanted)> SkillsOfAsync(
@@ -67,7 +74,7 @@ public sealed class ProfileService(
         user.Bio = req.Bio.Trim();
         if (!string.IsNullOrWhiteSpace(req.AvatarColor)) user.AvatarColor = req.AvatarColor.Trim();
         await uow.SaveChangesAsync(ct);
-        return Result<UserDto>.Success(await mapping.ToUserDtoAsync(user, ct));
+        return Result<UserDto>.Success(await mapping.ToUserDtoAsync(user, ct, user.Id));
     }
 
     public async Task<Result<UserSkillDto>> UpsertUserSkillAsync(Guid userId, UpsertUserSkillRequest req, CancellationToken ct = default)
@@ -116,18 +123,54 @@ public sealed class ProfileService(
 
     public async Task<Result<PortfolioItemDto>> AddPortfolioItemAsync(Guid userId, UpsertPortfolioItemRequest req, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(req.Title))
-            return Result<PortfolioItemDto>.Failure(ErrorCodes.Validation, "عنوان العمل مطلوب");
-        if (!IsSafeUrl(req.ImageUrl) || !IsSafeUrl(req.LinkUrl))
-            return Result<PortfolioItemDto>.Failure(ErrorCodes.Validation, "الروابط يجب أن تبدأ بـ https://");
+        var invalid = ValidatePortfolio(userId, req, null);
+        if (invalid is not null) return Result<PortfolioItemDto>.Failure(ErrorCodes.Validation, invalid);
         var item = new PortfolioItem
         {
             UserId = userId, Title = req.Title.Trim(), Description = req.Description.Trim(),
             ImageUrl = req.ImageUrl.Trim(), LinkUrl = req.LinkUrl.Trim(),
+            IsPinned = req.IsPinned,
+            SortOrder = portfolio.Query().Count(p => p.UserId == userId),
+            RelatedSkillIds = string.Join(',', (req.RelatedSkillIds ?? []).Distinct()),
         };
         await portfolio.AddAsync(item, ct);
         await uow.SaveChangesAsync(ct);
-        return Result<PortfolioItemDto>.Success(Mapping.ToPortfolioDto(item));
+        return Result<PortfolioItemDto>.Success(
+            Mapping.ToPortfolioDto(item, skills.Query().ToDictionary(s => s.Id)));
+    }
+
+    public async Task<Result<PortfolioItemDto>> UpdatePortfolioItemAsync(
+        Guid userId, Guid itemId, UpsertPortfolioItemRequest req, CancellationToken ct = default)
+    {
+        var item = await portfolio.GetByIdAsync(itemId, ct);
+        if (item is null || item.UserId != userId)
+            return Result<PortfolioItemDto>.Failure(ErrorCodes.NotFound, "العمل غير موجود");
+        var invalid = ValidatePortfolio(userId, req, item);
+        if (invalid is not null) return Result<PortfolioItemDto>.Failure(ErrorCodes.Validation, invalid);
+        item.Title = req.Title.Trim(); item.Description = req.Description.Trim();
+        item.ImageUrl = req.ImageUrl.Trim(); item.LinkUrl = req.LinkUrl.Trim();
+        item.IsPinned = req.IsPinned;
+        item.RelatedSkillIds = string.Join(',', (req.RelatedSkillIds ?? []).Distinct());
+        await uow.SaveChangesAsync(ct);
+        return Result<PortfolioItemDto>.Success(
+            Mapping.ToPortfolioDto(item, skills.Query().ToDictionary(s => s.Id)));
+    }
+
+    private string? ValidatePortfolio(Guid userId, UpsertPortfolioItemRequest req, PortfolioItem? existing)
+    {
+        if (string.IsNullOrWhiteSpace(req.Title)) return "عنوان العمل مطلوب";
+        if (!IsSafeUrl(req.ImageUrl) || !IsSafeUrl(req.LinkUrl))
+            return "الروابط يجب أن تبدأ بـ https://";
+        if (ProfanityFilter.ContainsProfanity(req.Title + " " + req.Description))
+            return "النص يحتوي ألفاظاً غير مقبولة";
+        var related = (req.RelatedSkillIds ?? []).Distinct().ToList();
+        if (related.Count > 5) return "يمكن ربط 5 مهارات كحد أقصى بالعمل";
+        var known = skills.Query().Select(s => s.Id).ToHashSet();
+        if (related.Any(id => !known.Contains(id))) return "مهارة مرتبطة غير موجودة";
+        if (req.IsPinned && existing?.IsPinned != true
+            && portfolio.Query().Count(p => p.UserId == userId && p.IsPinned) >= 3)
+            return "يمكنك تثبيت 3 أعمال كحد أقصى، ألغِ تثبيت عمل أولاً";
+        return null;
     }
 
     public async Task<Result> RemovePortfolioItemAsync(Guid userId, Guid itemId, CancellationToken ct = default)
