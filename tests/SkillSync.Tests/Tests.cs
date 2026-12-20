@@ -198,7 +198,12 @@ public sealed class SkillSyncTests : IDisposable
         Assert.True(thread.IsSuccess);
         Assert.Single(thread.Value!);
 
-        var completed = await _requests.CompleteAsync(rana.User.Id, requestId);
+        // Completion needs both parties to confirm receipt.
+        var firstConfirm = await _requests.CompleteAsync(rana.User.Id, requestId);
+        Assert.True(firstConfirm.IsSuccess, firstConfirm.ErrorMessage);
+        Assert.Equal("InProgress", firstConfirm.Value!.Status);
+        Assert.True(firstConfirm.Value.RequesterConfirmed);
+        var completed = await _requests.CompleteAsync(dina.User.Id, requestId);
         Assert.True(completed.IsSuccess, completed.ErrorMessage);
         Assert.Equal("Completed", completed.Value!.Status);
 
@@ -317,5 +322,96 @@ public sealed class SkillSyncTests : IDisposable
         r.Status = RequestStatus.Completed;
         Assert.False(r.CanTransitionTo(RequestStatus.Cancelled));
         Assert.False(r.CanTransitionTo(RequestStatus.Open));
+    }
+
+    [Fact]
+    public async Task PaidFlow_MoneyRequestPricedOfferBothConfirm()
+    {
+        var omar = await Login("omar.dev");
+        var layla = await Login("layla.design");
+        var nour = await Login("nour.write");
+        var skills = await _profiles.ListSkillsAsync();
+        var logo = skills.First(s => s.NameEn == "Logo Design");
+
+        // Money request without a budget is rejected.
+        var noBudget = await _requests.CreateAsync(omar.User.Id, new CreateRequestRequest(
+            logo.Id, "شعار مدفوع", "شعار لمقهى", "", "دمشق", null, "Money"));
+        Assert.False(noBudget.IsSuccess);
+
+        var created = await _requests.CreateAsync(omar.User.Id, new CreateRequestRequest(
+            logo.Id, "شعار مقهى بمقابل مادي", "شعار ونسخة أحادية خلال أسبوع", "", "دمشق", null,
+            "Money", 750_000, "Syp"));
+        Assert.True(created.IsSuccess, created.ErrorMessage);
+        Assert.Equal("Money", created.Value!.CompensationType);
+        Assert.Equal(750_000, created.Value.BudgetAmount);
+        var requestId = created.Value.Id;
+
+        // Exchange offer on a money request is rejected; priced offer required.
+        var exchangeOffer = await _requests.CreateOfferAsync(layla.User.Id, requestId,
+            new CreateOfferRequest("أصممه مقابل موقع", "موقع تعريفي"));
+        Assert.False(exchangeOffer.IsSuccess);
+        var noPrice = await _requests.CreateOfferAsync(layla.User.Id, requestId,
+            new CreateOfferRequest("أصممه", "", "Money"));
+        Assert.False(noPrice.IsSuccess);
+
+        var offer = await _requests.CreateOfferAsync(layla.User.Id, requestId,
+            new CreateOfferRequest("شعار + هوية مصغرة خلال 3 أيام", "", "Money", 600_000, "Syp"));
+        Assert.True(offer.IsSuccess, offer.ErrorMessage);
+        Assert.Equal(600_000, offer.Value!.PriceAmount);
+        var rival = await _requests.CreateOfferAsync(nour.User.Id, requestId,
+            new CreateOfferRequest("عرض أرخص", "", "Money", 500_000, "Syp"));
+        Assert.True(rival.IsSuccess, rival.ErrorMessage);
+
+        // Offers are ordered by price for comparison.
+        var detail = await _requests.GetDetailAsync(omar.User.Id, requestId);
+        Assert.Equal(500_000, detail.Value!.Offers.First(o => o.Status == "Pending").PriceAmount);
+
+        var accepted = await _requests.AcceptOfferAsync(omar.User.Id, requestId, offer.Value.Id);
+        Assert.True(accepted.IsSuccess, accepted.ErrorMessage);
+        // Agreed amount is documented on the request for both parties.
+        Assert.Equal(600_000, accepted.Value!.AgreedAmount);
+        Assert.Equal("Syp", accepted.Value.AgreedCurrency);
+
+        // One confirmation is not completion; rating stays locked.
+        var oneSide = await _requests.CompleteAsync(omar.User.Id, requestId);
+        Assert.Equal("InProgress", oneSide.Value!.Status);
+        var earlyRate = await _trust.RateAsync(omar.User.Id, requestId, new CreateRatingRequest(5, ""));
+        Assert.False(earlyRate.IsSuccess);
+        var again = await _requests.CompleteAsync(omar.User.Id, requestId);
+        Assert.False(again.IsSuccess);
+
+        var done = await _requests.CompleteAsync(layla.User.Id, requestId);
+        Assert.Equal("Completed", done.Value!.Status);
+        Assert.True(done.Value.ProviderConfirmed);
+        var rating = await _trust.RateAsync(omar.User.Id, requestId,
+            new CreateRatingRequest(5, "التزام كامل بالسعر والموعد"));
+        Assert.True(rating.IsSuccess, rating.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task EitherRequest_AcceptsExchangeAndMoneyOffers_AndSkillPrice()
+    {
+        var sara = await Login("sara.tutor");
+        var dina = await Login("dina.social");
+        var skills = await _profiles.ListSkillsAsync();
+        var marketing = skills.First(s => s.NameEn == "Digital Marketing");
+
+        var created = await _requests.CreateAsync(sara.User.Id, new CreateRequestRequest(
+            marketing.Id, "تسويق دروسي", "حملة صغيرة للبكالوريا", "دروس رياضيات شهر كامل",
+            "حلب", null, "Either", 400_000, "Syp"));
+        Assert.True(created.IsSuccess, created.ErrorMessage);
+        var moneyOffer = await _requests.CreateOfferAsync(dina.User.Id, created.Value!.Id,
+            new CreateOfferRequest("حملة شهر كامل", "", "Money", 350_000, "Syp"));
+        Assert.True(moneyOffer.IsSuccess, moneyOffer.ErrorMessage);
+
+        // Indicative price on an offered skill; rejected on a wanted skill.
+        var social = skills.First(s => s.NameEn == "Social Media Management");
+        var priced = await _profiles.UpsertUserSkillAsync(dina.User.Id,
+            new UpsertUserSkillRequest(social.Id, "Offered", "Advanced", "خطة شهرية", 500_000, "Syp"));
+        Assert.True(priced.IsSuccess, priced.ErrorMessage);
+        Assert.Equal(500_000, priced.Value!.IndicativePrice);
+        var wantedPriced = await _profiles.UpsertUserSkillAsync(dina.User.Id,
+            new UpsertUserSkillRequest(social.Id, "Wanted", "Beginner", "", 100, "Usd"));
+        Assert.False(wantedPriced.IsSuccess);
     }
 }
