@@ -44,6 +44,16 @@ const ar = {
   advanced: 'متقدم', expert: 'خبير', directedTo: 'طلب موجّه إليك',
   loginFirst: 'سجّل الدخول لتكمل', haveAccount: 'عندك حساب؟', noAccount: 'جديد هنا؟',
   error: 'حدث خطأ', success: 'تم بنجاح',
+  heroKicker: 'تبادل مهارات بين الناس، مدينة مدينة',
+  ledgerTitle: 'دفتر التبادلات', ledgerNote: 'أمثلة من المنصة',
+  ledger1a: 'تصميم شعار وهوية', ledger1aCity: 'ليلى — دمشق',
+  ledger1b: 'موقع تعريفي', ledger1bCity: 'عمر — حلب',
+  ledger2a: 'دروس رياضيات للتاسع', ledger2aCity: 'سارة — حمص',
+  ledger2b: 'واجهة تطبيق', ledger2bCity: 'كريم — اللاذقية',
+  ledger3a: 'تصوير منتجات', ledger3aCity: 'نور — دمشق',
+  ledger3b: 'محاسبة لمتجر صغير', ledger3bCity: 'حسام — حماة',
+  inExchange: 'بالمقابل', avatarColor: 'لون الصورة الرمزية', remove: 'حذف',
+  noResultsHint: 'جرّب تخفيف الفلاتر أو تغيير المدينة، أو أنشئ طلباً وخلّي أصحاب المهارة يجوك بعروضهم.',
 };
 
 export type Dict = typeof ar;
@@ -92,6 +102,16 @@ const en: Dict = {
   advanced: 'Advanced', expert: 'Expert', directedTo: 'Directed to you',
   loginFirst: 'Log in to continue', haveAccount: 'Have an account?', noAccount: 'New here?',
   error: 'Something went wrong', success: 'Done successfully',
+  heroKicker: 'Skill exchange between people, city by city',
+  ledgerTitle: 'Exchange ledger', ledgerNote: 'Examples from the platform',
+  ledger1a: 'Logo & identity design', ledger1aCity: 'Layla — Damascus',
+  ledger1b: 'Company website', ledger1bCity: 'Omar — Aleppo',
+  ledger2a: 'Grade-9 math lessons', ledger2aCity: 'Sara — Homs',
+  ledger2b: 'App interface', ledger2bCity: 'Karim — Latakia',
+  ledger3a: 'Product photography', ledger3aCity: 'Nour — Damascus',
+  ledger3b: 'Small-shop accounting', ledger3bCity: 'Hussam — Hama',
+  inExchange: 'In exchange', avatarColor: 'Avatar colour', remove: 'Remove',
+  noResultsHint: 'Try loosening the filters or changing the city — or post a request and let skilled people come to you with offers.',
 };
 
 export const dict: Record<Lang, Dict> = { ar, en };
