@@ -12,6 +12,7 @@ export interface SkillDto { id: string; nameAr: string; nameEn: string; category
 export interface UserSkillDto {
   id: string; skillId: string; nameAr: string; nameEn: string; category: string;
   direction: string; level: string; description: string;
+  indicativePrice: number | null; priceCurrency: string | null;
 }
 export interface PortfolioItemDto { id: string; title: string; description: string; imageUrl: string; linkUrl: string }
 export interface RatingDto {
@@ -32,11 +33,15 @@ export interface RequestDto {
   description: string; exchangeOffer: string; city: string; status: string;
   providerId: string | null; providerName: string | null; offersCount: number;
   createdAtUtc: string; completedAtUtc: string | null;
+  compensationType: string; budgetAmount: number | null; budgetCurrency: string | null;
+  agreedAmount: number | null; agreedCurrency: string | null; agreedExchangeTerms: string;
+  requesterConfirmed: boolean; providerConfirmed: boolean;
 }
 export interface OfferDto {
   id: string; requestId: string; providerId: string; providerName: string;
   providerCity: string; providerRating: number; message: string;
   exchangeTerms: string; status: string; createdAtUtc: string;
+  compensationType: string; priceAmount: number | null; priceCurrency: string | null;
 }
 export interface RequestDetailDto {
   request: RequestDto; offers: OfferDto[]; canMessage: boolean;
