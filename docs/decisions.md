@@ -20,6 +20,20 @@ discussion record; changes to a decision update this file in the same commit.
    skill like any other.
 3. **Profile** — Offered skills (level + description), wanted skills, city,
    portfolio (images + links), public rating and completed-exchange count.
+   **Customizable portfolio + CV (added 2026-12-20, Rami approved all six):**
+   the provider arranges profile sections (about, skills, works, experience,
+   ratings — order + show/hide), picks an accent from the platform palette,
+   sets a cover image and a free professional title, with a live preview
+   exactly as customers see it before saving. Works carry image, description,
+   link and related skills, manual ordering, and pinning of the top 3.
+   Experience entries (title, organization, period) feed both the profile
+   and the CV. The platform **generates an ATS CV from profile data**
+   (one column, standard headings, extractable text, no tables/images)
+   downloadable as PDF and editable Word, and the provider may also
+   **upload a ready-made PDF CV** (type + 5 MB size checked) with a download
+   button on the public profile. Every profile has a **short public link**
+   (`/p/<slug>`). **Phone and email stay private** — absent from the public
+   profile and the generated CV unless the owner explicitly enables each.
 4. **Discovery** — Search/filter by skill, city and rating, plus suggested
    matching: people who offer what you want AND want what you offer score
    highest (two-way exchange).
