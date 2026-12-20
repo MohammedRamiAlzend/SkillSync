@@ -40,6 +40,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         {
             e.HasIndex(us => new { us.UserId, us.SkillId, us.Direction }).IsUnique();
             e.HasIndex(us => new { us.SkillId, us.Direction });
+            e.Property(us => us.IndicativePrice).HasPrecision(18, 2);
         });
         modelBuilder.Entity<ServiceRequest>(e =>
         {
@@ -48,11 +49,15 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasIndex(r => r.ProviderId);
             e.Property(r => r.Title).HasMaxLength(200);
             e.Property(r => r.Description).HasMaxLength(4000);
+            e.Property(r => r.BudgetAmount).HasPrecision(18, 2);
+            e.Property(r => r.AgreedAmount).HasPrecision(18, 2);
+            e.HasIndex(r => r.CompensationType);
         });
         modelBuilder.Entity<Offer>(e =>
         {
             e.HasIndex(o => new { o.RequestId, o.ProviderId });
             e.Property(o => o.Message).HasMaxLength(2000);
+            e.Property(o => o.PriceAmount).HasPrecision(18, 2);
         });
         modelBuilder.Entity<Message>(e =>
         {
