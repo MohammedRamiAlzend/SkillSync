@@ -4,33 +4,53 @@ public sealed record RegisterRequest(string Username, string Email, string Passw
 public sealed record LoginRequest(string UsernameOrEmail, string Password);
 public sealed record AuthResponse(string Token, UserDto User, IReadOnlyList<string> Actions);
 public sealed record UserDto(Guid Id, string Username, string Email, string DisplayName, string City, string Bio,
-    string AvatarColor, bool IsAdmin, double AverageRating, int RatingsCount, int CompletedCount, DateTime CreatedAtUtc);
+    string AvatarColor, bool IsAdmin, double AverageRating, int RatingsCount, int CompletedCount, DateTime CreatedAtUtc,
+    string ProfessionalTitle = "", string Phone = "", string PublicSlug = "", string AccentColor = "#173f35",
+    string CoverImageUrl = "", bool ShowEmail = false, bool ShowPhone = false, bool HasUploadedCv = false);
 public sealed record UpdateProfileRequest(string DisplayName, string City, string Bio, string AvatarColor);
 public sealed record SkillDto(Guid Id, string NameAr, string NameEn, string Category);
 public sealed record UserSkillDto(Guid Id, Guid SkillId, string NameAr, string NameEn, string Category,
     string Direction, string Level, string Description, decimal? IndicativePrice, string? PriceCurrency);
 public sealed record UpsertUserSkillRequest(Guid SkillId, string Direction, string Level, string Description,
     decimal? IndicativePrice = null, string? PriceCurrency = null);
-public sealed record PortfolioItemDto(Guid Id, string Title, string Description, string ImageUrl, string LinkUrl);
-public sealed record UpsertPortfolioItemRequest(string Title, string Description, string ImageUrl, string LinkUrl);
+public sealed record PortfolioItemDto(Guid Id, string Title, string Description, string ImageUrl, string LinkUrl,
+    int SortOrder = 0, bool IsPinned = false, IReadOnlyList<Guid>? RelatedSkillIds = null,
+    IReadOnlyList<string>? RelatedSkillNames = null);
+public sealed record UpsertPortfolioItemRequest(string Title, string Description, string ImageUrl, string LinkUrl,
+    IReadOnlyList<Guid>? RelatedSkillIds = null, bool IsPinned = false);
+public sealed record ExperienceDto(Guid Id, string Title, string Organization, string Location,
+    string StartYearMonth, string EndYearMonth, bool IsCurrent, string Description, int SortOrder);
+public sealed record UpsertExperienceRequest(string Title, string Organization, string Location,
+    string StartYearMonth, string EndYearMonth, bool IsCurrent, string Description);
+/// <summary>How the owner arranged their public profile (2026-12-20).</summary>
+public sealed record ProfileLayoutDto(IReadOnlyList<string> SectionOrder, IReadOnlyList<string> HiddenSections,
+    string AccentColor, string CoverImageUrl, string ProfessionalTitle, string PublicSlug);
+public sealed record UpdateProfileLayoutRequest(IReadOnlyList<string> SectionOrder,
+    IReadOnlyList<string> HiddenSections, string AccentColor, string CoverImageUrl,
+    string ProfessionalTitle, string Phone, bool ShowEmail, bool ShowPhone);
+public sealed record ReorderRequest(IReadOnlyList<Guid> OrderedIds);
 public sealed record PublicProfileDto(UserDto User, IReadOnlyList<UserSkillDto> Offered, IReadOnlyList<UserSkillDto> Wanted,
-    IReadOnlyList<PortfolioItemDto> Portfolio, IReadOnlyList<RatingDto> Ratings, bool IsBlockedByMe);
+    IReadOnlyList<PortfolioItemDto> Portfolio, IReadOnlyList<RatingDto> Ratings, bool IsBlockedByMe,
+    IReadOnlyList<ExperienceDto>? Experiences = null, ProfileLayoutDto? Layout = null);
 public sealed record DiscoveryCardDto(UserDto User, IReadOnlyList<UserSkillDto> Offered, IReadOnlyList<UserSkillDto> Wanted,
     int MatchScore, string MatchReason);
 public sealed record CreateRequestRequest(Guid SkillId, string Title, string Description, string ExchangeOffer,
     string City, Guid? TargetProviderId, string CompensationType = "Exchange",
-    decimal? BudgetAmount = null, string? BudgetCurrency = null);
+    decimal? BudgetAmount = null, string? BudgetCurrency = null, DateTime? OfferDeadlineUtc = null);
 public sealed record RequestDto(Guid Id, Guid RequesterId, string RequesterName, Guid? TargetProviderId,
     Guid SkillId, string SkillNameAr, string SkillNameEn, string Title, string Description, string ExchangeOffer,
     string City, string Status, Guid? ProviderId, string? ProviderName, int OffersCount, DateTime CreatedAtUtc,
     DateTime? CompletedAtUtc, string CompensationType, decimal? BudgetAmount, string? BudgetCurrency,
     decimal? AgreedAmount, string? AgreedCurrency, string AgreedExchangeTerms,
-    bool RequesterConfirmed, bool ProviderConfirmed);
+    bool RequesterConfirmed, bool ProviderConfirmed, DateTime? OfferDeadlineUtc = null,
+    bool IsBiddingOpen = true);
 public sealed record CreateOfferRequest(string Message, string ExchangeTerms,
-    string CompensationType = "Exchange", decimal? PriceAmount = null, string? PriceCurrency = null);
+    string CompensationType = "Exchange", decimal? PriceAmount = null, string? PriceCurrency = null,
+    int DeliveryDays = 7, string Terms = "");
 public sealed record OfferDto(Guid Id, Guid RequestId, Guid ProviderId, string ProviderName, string ProviderCity,
     double ProviderRating, string Message, string ExchangeTerms, string Status, DateTime CreatedAtUtc,
-    string CompensationType, decimal? PriceAmount, string? PriceCurrency);
+    string CompensationType, decimal? PriceAmount, string? PriceCurrency,
+    int DeliveryDays = 7, string Terms = "", int ProviderRatingsCount = 0);
 public sealed record RequestDetailDto(RequestDto Request, IReadOnlyList<OfferDto> Offers, bool CanMessage, bool CanRate, bool HasRated);
 public sealed record CancelRequestRequest(string Reason);
 public sealed record SendMessageRequest(string Body);
