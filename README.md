@@ -17,6 +17,13 @@ matching, requests, offers, messaging, ratings and moderation.
 - **One account, both sides** — every user is a provider *and* a requester.
 - **Rich profiles** — offered skills (level + description), wanted skills,
   city, portfolio with images/links, public rating, completed exchanges.
+- **Customizable portfolio + ATS CV** — providers arrange profile sections
+  (order + show/hide), pick an accent colour and cover, set a professional
+  title, pin their top 3 works, link works to skills, and add experience —
+  with a live preview as customers see it. The platform generates an
+  ATS-friendly CV from profile data (PDF + editable Word), accepts an
+  uploaded PDF CV, and gives every profile a short public link (`/p/<slug>`).
+  Phone and email stay private unless the owner enables showing them.
 - **Discovery** — search and filter by skill, city and rating.
 - **Suggested matching** — people who offer what you want *and* want what
   you offer rank first: the two-way exchange is the heart of SkillSync.
