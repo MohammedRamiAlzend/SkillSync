@@ -17,6 +17,7 @@ public static class DependencyInjection
         services.AddScoped<RequestService>();
         services.AddScoped<TrustService>();
         services.AddScoped<AdminService>();
+        services.AddScoped<LandingService>();
         return services;
     }
 }

@@ -6,3 +6,5 @@ Infrastructure layer: EF Core persistence, security (PBKDF2 + JWT), demo seeding
 
 - `DependencyInjection.cs`
 - `SkillSync.Infrastructure.csproj`
+
+External e-mail alerts live in `Email/` (Unconfigured default, DevSimulation in Development only).

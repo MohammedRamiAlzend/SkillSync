@@ -8,6 +8,7 @@ export interface UserDto {
   ratingsCount: number; completedCount: number; createdAtUtc: string;
   professionalTitle: string; phone: string; publicSlug: string; accentColor: string;
   coverImageUrl: string; showEmail: boolean; showPhone: boolean; hasUploadedCv: boolean;
+  moderationStatus: string;
 }
 export interface AuthResponse { token: string; user: UserDto; actions: string[] }
 export interface SkillDto { id: string; nameAr: string; nameEn: string; category: string }
@@ -51,7 +52,7 @@ export interface RequestDto {
   compensationType: string; budgetAmount: number | null; budgetCurrency: string | null;
   agreedAmount: number | null; agreedCurrency: string | null; agreedExchangeTerms: string;
   requesterConfirmed: boolean; providerConfirmed: boolean;
-  offerDeadlineUtc: string | null; isBiddingOpen: boolean;
+  offerDeadlineUtc: string | null; isBiddingOpen: boolean; isPendingReview: boolean;
 }
 export interface OfferDto {
   id: string; requestId: string; providerId: string; providerName: string;
@@ -67,6 +68,28 @@ export interface RequestDetailDto {
 export interface MessageDto {
   id: string; requestId: string; senderId: string; senderName: string; body: string;
   createdAtUtc: string; isMine: boolean; readAtUtc: string | null;
+  attachmentFileName: string | null; attachmentContentType: string | null;
+  attachmentSizeBytes: number | null;
+}
+export interface LandingDto {
+  providersCount: number; skillsCount: number; openRequestsCount: number;
+  completedCount: number;
+  featuredProviders: { displayName: string; city: string; professionalTitle: string;
+    averageRating: number; ratingsCount: number; offeredSkills: string[] }[];
+  openRequests: { title: string; skillNameAr: string; city: string;
+    compensationType: string; budgetAmount: number | null; budgetCurrency: string | null }[];
+  skillCategories: string[];
+}
+export interface AdminInsightsDto {
+  last14Days: { date: string; newUsers: number; newRequests: number;
+    newOffers: number; newMessages: number }[];
+  pendingReviewUsers: number; openAbuseFlags: number; completionRate: number;
+  averageRating: number; newUsersLast7Days: number; newRequestsLast7Days: number;
+  activeUsersLast7Days: number;
+}
+export interface AbuseFlagDto {
+  id: string; kind: string; userAId: string; userAName: string; userBId: string;
+  userBName: string; detail: string; status: string; createdAtUtc: string;
 }
 export interface NotificationDto {
   id: string; kind: string; title: string; body: string;
@@ -146,6 +169,9 @@ export const api = {
   login: (b: unknown) => call<AuthResponse>('POST', '/api/auth/login', b),
   me: () => call<UserDto>('GET', '/api/auth/me'),
   skills: () => call<SkillDto[]>('GET', '/api/skills'),
+  suggestSkills: (q: string) =>
+    call<SkillDto[]>('GET', `/api/skills/suggest?q=${encodeURIComponent(q)}`),
+  landing: () => call<LandingDto>('GET', '/api/public/landing'),
   profile: (id: string) => call<PublicProfileDto>('GET', `/api/profiles/${id}`),
   updateProfile: (b: unknown) => call<UserDto>('PUT', '/api/profile', b),
   upsertSkill: (b: unknown) => call<UserSkillDto>('POST', '/api/profile/skills', b),
@@ -205,6 +231,26 @@ export const api = {
   messages: (id: string) => call<MessageDto[]>('GET', `/api/requests/${id}/messages`),
   sendMessage: (id: string, body: string) =>
     call<MessageDto>('POST', `/api/requests/${id}/messages`, { body }),
+  sendMessageWithAttachment: async (id: string, body: string, file: File): Promise<MessageDto> => {
+    const form = new FormData();
+    form.append('body', body);
+    form.append('file', file);
+    const res = await fetch(`${BASE}/api/requests/${id}/messages/attachment`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: form,
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new ApiError(data?.code ?? 'error', data?.message ?? `HTTP ${res.status}`);
+    return data as MessageDto;
+  },
+  attachmentUrl: async (messageId: string): Promise<string> => {
+    const res = await fetch(`${BASE}/api/requests/messages/${messageId}/attachment`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new ApiError('error', `HTTP ${res.status}`);
+    return URL.createObjectURL(await res.blob());
+  },
   rate: (id: string, stars: number, comment: string) =>
     call<RatingDto>('POST', `/api/requests/${id}/rating`, { stars, comment }),
   notifications: () => call<NotificationDto[]>('GET', '/api/notifications'),
@@ -224,4 +270,9 @@ export const api = {
   adminHideRequest: (id: string) => call<unknown>('POST', `/api/admin/requests/${id}/hide`),
   adminCreateSkill: (b: unknown) => call<SkillDto>('POST', '/api/admin/skills', b),
   adminLogs: () => call<SystemLogDto[]>('GET', '/api/admin/logs?take=50'),
+  adminInsights: () => call<AdminInsightsDto>('GET', '/api/admin/insights'),
+  adminReviewQueue: () => call<AdminUserDto[]>('GET', '/api/admin/review-queue'),
+  adminAbuseFlags: () => call<AbuseFlagDto[]>('GET', '/api/admin/abuse-flags'),
+  adminResolveAbuseFlag: (id: string, status: string) =>
+    call<unknown>('POST', `/api/admin/abuse-flags/${id}/resolve`, { status }),
 };

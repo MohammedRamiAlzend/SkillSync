@@ -6,6 +6,7 @@ using SkillSync.Application.Permissions;
 using SkillSync.Application.Services;
 using SkillSync.Domain.Entities;
 using SkillSync.Infrastructure.Documents;
+using SkillSync.Infrastructure.Email;
 using SkillSync.Infrastructure.Persistence;
 using SkillSync.Infrastructure.Security;
 using SkillSync.Infrastructure.Seeding;
@@ -24,6 +25,8 @@ public sealed class SkillSyncTests : IDisposable
     private readonly TrustService _trust;
     private readonly AdminService _admin;
     private readonly PortfolioService _portfolio;
+    private readonly LandingService _landing;
+    private readonly DevSimulationEmailNotifier _email = new();
 
     public SkillSyncTests()
     {
@@ -50,12 +53,15 @@ public sealed class SkillSyncTests : IDisposable
             Repo<Skill>(), _profiles, mapping);
         _requests = new RequestService(Repo<User>(), Repo<Skill>(), Repo<ServiceRequest>(),
             Repo<Offer>(), Repo<Message>(), Repo<Notification>(), Repo<Rating>(),
-            Repo<Block>(), Repo<UserSkill>(), uow, clock, mapping);
+            Repo<Block>(), Repo<UserSkill>(), uow, clock, mapping,
+            Repo<MessageAttachment>(), null, _email);
         _trust = new TrustService(Repo<ServiceRequest>(), Repo<Rating>(), Repo<Report>(),
-            Repo<Block>(), Repo<User>(), uow, clock, mapping, _requests);
+            Repo<Block>(), Repo<User>(), uow, clock, mapping, _requests, Repo<AbuseFlag>());
         _admin = new AdminService(Repo<User>(), Repo<Skill>(), Repo<ServiceRequest>(),
             Repo<Offer>(), Repo<Message>(), Repo<Rating>(), Repo<Report>(),
-            Repo<SystemLog>(), uow, _trust);
+            Repo<SystemLog>(), uow, _trust, Repo<AbuseFlag>(), clock);
+        _landing = new LandingService(Repo<User>(), Repo<Skill>(), Repo<UserSkill>(),
+            Repo<ServiceRequest>(), Repo<Rating>());
         new DemoSeeder(_db, hasher).SeedAsync().GetAwaiter().GetResult();
     }
 
@@ -653,5 +659,211 @@ public sealed class SkillSyncTests : IDisposable
         laylaNotes = await _requests.ListNotificationsAsync(layla.User.Id);
         Assert.Contains(laylaNotes, n => n.Kind == "OfferAccepted"
             && n.RelatedRequestId == requestId);
+    }
+
+    // ---------- Completion batch (2026-12-20) ----------
+
+    [Fact]
+    public async Task RateLimits_RejectRequestsOffersAndMessagesClearly()
+    {
+        var omar = await Login("omar.dev");
+        var skills = await _profiles.ListSkillsAsync();
+        var logo = skills.First(s => s.NameEn == "Logo Design");
+        for (var i = 0; i < RequestService.MaxRequestsPerDay; i++)
+            _db.ServiceRequests.Add(new ServiceRequest
+            {
+                RequesterId = omar.User.Id, SkillId = logo.Id, Title = $"طلب {i}",
+                Status = RequestStatus.Open, CreatedAtUtc = DateTime.UtcNow.AddMinutes(-i - 1),
+            });
+        await _db.SaveChangesAsync();
+        var limited = await _requests.CreateAsync(omar.User.Id, new CreateRequestRequest(
+            logo.Id, "طلب زائد", "وصف", "مقابل", "دمشق", null));
+        Assert.False(limited.IsSuccess);
+        Assert.Equal("rate_limited", limited.ErrorCode);
+
+        var layla = await Login("layla.design");
+        var open = _db.ServiceRequests.First(r => r.Status == RequestStatus.Open
+            && r.RequesterId != layla.User.Id && !r.IsPendingReview
+            && r.TargetProviderId == null && r.CompensationType == CompensationType.Exchange);
+        for (var i = 0; i < RequestService.MaxOffersPerDay; i++)
+            _db.Offers.Add(new Offer
+            {
+                RequestId = Guid.NewGuid(), ProviderId = layla.User.Id, Message = "عرض",
+                Status = OfferStatus.Withdrawn, CreatedAtUtc = DateTime.UtcNow.AddMinutes(-i - 1),
+            });
+        await _db.SaveChangesAsync();
+        var offerLimited = await _requests.CreateOfferAsync(layla.User.Id, open.Id,
+            new CreateOfferRequest("عرضي", "مقابل"));
+        Assert.False(offerLimited.IsSuccess);
+        Assert.Equal("rate_limited", offerLimited.ErrorCode);
+    }
+
+    [Fact]
+    public async Task ReciprocalFiveStarRatings_AreHeldAndFlagged()
+    {
+        var omar = await Login("omar.dev");
+        var layla = await Login("layla.design");
+        var skills = await _profiles.ListSkillsAsync();
+        var logo = skills.First(s => s.NameEn == "Logo Design");
+        // Seed the pattern: 2 mutual five-star ratings each way, recent.
+        for (var i = 0; i < 2; i++)
+        {
+            _db.Ratings.Add(new Rating
+            {
+                RequestId = Guid.NewGuid(), RaterId = omar.User.Id, RateeId = layla.User.Id,
+                Stars = 5, CreatedAtUtc = DateTime.UtcNow.AddDays(-i - 1),
+            });
+            _db.Ratings.Add(new Rating
+            {
+                RequestId = Guid.NewGuid(), RaterId = layla.User.Id, RateeId = omar.User.Id,
+                Stars = 5, CreatedAtUtc = DateTime.UtcNow.AddDays(-i - 1),
+            });
+        }
+        var completed = new ServiceRequest
+        {
+            RequesterId = omar.User.Id, ProviderId = layla.User.Id, SkillId = logo.Id,
+            Title = "عمل مكتمل", Status = RequestStatus.Completed,
+            CompletedAtUtc = DateTime.UtcNow,
+        };
+        _db.ServiceRequests.Add(completed);
+        await _db.SaveChangesAsync();
+
+        var rating = await _trust.RateAsync(omar.User.Id, completed.Id,
+            new CreateRatingRequest(5, "رائع"));
+        Assert.True(rating.IsSuccess, rating.ErrorMessage);
+        var stored = await _db.Ratings.FirstAsync(r => r.Id == rating.Value!.Id);
+        Assert.True(stored.IsHidden);
+        var flags = await _admin.ListAbuseFlagsAsync();
+        Assert.Contains(flags, f => f.Kind == "reciprocal_ratings" && f.Status == "Open");
+
+        // Dismissing the flag republishes the rating.
+        var flag = flags.First(f => f.Kind == "reciprocal_ratings" && f.Status == "Open"
+            && f.UserAId == omar.User.Id);
+        Assert.True((await _admin.ResolveAbuseFlagAsync(flag.Id, "Dismissed")).IsSuccess);
+        Assert.False((await _db.Ratings.FirstAsync(r => r.Id == stored.Id)).IsHidden);
+    }
+
+    [Fact]
+    public async Task ArabicSearch_NormalizesAndSuggestsSkills()
+    {
+        var omar = await Login("omar.dev");
+        // ة/ه and diacritics and ة→ه: «شعارات» typed with ة-less variants still hits.
+        var byVariant = await _discovery.SearchAsync(omar.User.Id, "تصميم شعارات", null, null, null);
+        Assert.Contains(byVariant, c => c.User.Username == "layla.design");
+        var withDiacritics = await _discovery.SearchAsync(omar.User.Id, "تَصْمِيم", null, null, null);
+        Assert.Contains(withDiacritics, c => c.User.Username == "layla.design");
+        var suggestions = _profiles.SuggestSkills("تصميم");
+        Assert.Contains(suggestions, s => s.NameEn == "Logo Design");
+        Assert.Contains(suggestions, s => s.NameEn == "UI Design");
+        Assert.Empty(_profiles.SuggestSkills(""));
+        Assert.Equal("تصميم شعارات", ArabicNormalizer.Normalize("تَصْمِيمُ شِعَاراتٍ"));
+        Assert.Equal("مدرسه", ArabicNormalizer.Normalize("مدرسة"));
+    }
+
+    [Fact]
+    public async Task MessageAttachment_ValidatedStoredAndPartyOnly()
+    {
+        var sara = await Login("sara.tutor");
+        var layla = await Login("layla.design");
+        var omar = await Login("omar.dev");
+        var progress = _db.ServiceRequests.First(r => r.Status == RequestStatus.InProgress
+            && r.RequesterId == sara.User.Id && r.ProviderId == layla.User.Id);
+        var png = Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=");
+        var sent = await _requests.SendMessageAsync(layla.User.Id, progress.Id,
+            "مسودة جديدة", "draft.png", "image/png", png);
+        Assert.True(sent.IsSuccess, sent.ErrorMessage);
+        Assert.Equal("image/png", sent.Value!.AttachmentContentType);
+
+        var bad = await _requests.SendMessageAsync(layla.User.Id, progress.Id,
+            "ملف", "evil.exe", "image/png", new byte[] { 0x4D, 0x5A, 0x90, 0x00 });
+        Assert.False(bad.IsSuccess);
+        var huge = await _requests.SendMessageAsync(layla.User.Id, progress.Id,
+            "كبير", "big.png", "image/png",
+            png.Concat(new byte[RequestService.MaxAttachmentBytes]).ToArray());
+        Assert.False(huge.IsSuccess);
+
+        var download = await _requests.DownloadAttachmentAsync(sara.User.Id, sent.Value.Id);
+        Assert.NotNull(download);
+        Assert.Equal(png, download!.Value.Data);
+        Assert.Null(await _requests.DownloadAttachmentAsync(omar.User.Id, sent.Value.Id));
+
+        var list = await _requests.ListMessagesAsync(sara.User.Id, progress.Id);
+        Assert.Contains(list.Value!, m => m.AttachmentFileName == "draft.png");
+    }
+
+    [Fact]
+    public async Task EmailAlerts_OfferAndMessage_AndUnconfiguredIsExplicit()
+    {
+        var omar = await Login("omar.dev");
+        var layla = await Login("layla.design");
+        var skills = await _profiles.ListSkillsAsync();
+        var logo = skills.First(s => s.NameEn == "Logo Design");
+        var created = await _requests.CreateAsync(omar.User.Id, new CreateRequestRequest(
+            logo.Id, "طلب تنبيه بريدي", "شعار", "تطوير موقع", "دمشق", null));
+        Assert.True(created.IsSuccess, created.ErrorMessage);
+        var before = _email.Sent.Count;
+        var offer = await _requests.CreateOfferAsync(layla.User.Id, created.Value!.Id,
+            new CreateOfferRequest("أصمم لك الشعار", "موقع"));
+        Assert.True(offer.IsSuccess, offer.ErrorMessage);
+        Assert.Contains(_email.Sent.Skip(before),
+            e => e.To == omar.User.Email && e.Subject.Contains("عرض جديد"));
+
+        var unconfigured = new UnconfiguredEmailNotifier();
+        Assert.Equal("Unconfigured", unconfigured.ProviderName);
+        Assert.False(await unconfigured.SendAsync("a@b.com", "s", "b"));
+    }
+
+    [Fact]
+    public async Task NewAccount_ContentReviewedBeforePublishing()
+    {
+        var registered = await _auth.RegisterAsync(new RegisterRequest(
+            "pending.user", "pending@example.com", "Password@1", "مستخدم قيد المراجعة", "دمشق"));
+        Assert.True(registered.IsSuccess, registered.ErrorMessage);
+        Assert.Equal("PendingReview", registered.Value!.User.ModerationStatus);
+        var me = registered.Value.User;
+
+        var skills = await _profiles.ListSkillsAsync();
+        var logo = skills.First(s => s.NameEn == "Logo Design");
+        var created = await _requests.CreateAsync(me.Id, new CreateRequestRequest(
+            logo.Id, "طلب غير منشور", "وصف", "مقابل", "دمشق", null));
+        Assert.True(created.IsSuccess, created.ErrorMessage);
+        Assert.True(created.Value!.IsPendingReview);
+
+        var omar = await Login("omar.dev");
+        var open = await _requests.ListOpenAsync(omar.User.Id, null, null);
+        Assert.DoesNotContain(open, r => r.Id == created.Value.Id);
+        var discovery = await _discovery.SearchAsync(omar.User.Id, "قيد المراجعة", null, null, null);
+        Assert.DoesNotContain(discovery, c => c.User.Id == me.Id);
+
+        // Offers are blocked until approval, with a clear reason.
+        var openOther = open.First(r => r.CompensationType == "Exchange");
+        var blockedOffer = await _requests.CreateOfferAsync(me.Id, openOther.Id,
+            new CreateOfferRequest("عرضي", "مقابل"));
+        Assert.False(blockedOffer.IsSuccess);
+        Assert.Equal("pending_review", blockedOffer.ErrorCode);
+
+        var queue = _admin.ReviewQueue();
+        Assert.Contains(queue, u => u.Id == me.Id);
+        Assert.True((await _admin.ReviewUserAsync(me.Id, true)).IsSuccess);
+        var openAfter = await _requests.ListOpenAsync(omar.User.Id, null, null);
+        Assert.Contains(openAfter, r => r.Id == created.Value.Id);
+    }
+
+    [Fact]
+    public void AdminInsights_AndLanding_FromDemoData()
+    {
+        var insights = _admin.Insights();
+        Assert.Equal(14, insights.Last14Days.Count);
+        Assert.True(insights.PendingReviewUsers >= 1);
+        Assert.True(insights.OpenAbuseFlags >= 1);
+        Assert.True(insights.CompletionRate >= 0);
+
+        var landing = _landing.Get();
+        Assert.True(landing.ProvidersCount >= 12);
+        Assert.True(landing.SkillsCount >= 24);
+        Assert.NotEmpty(landing.FeaturedProviders);
+        Assert.NotEmpty(landing.OpenRequests);
+        Assert.DoesNotContain(landing.OpenRequests, r => r.Title.Contains("كورنيش"));
     }
 }

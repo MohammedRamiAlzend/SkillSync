@@ -41,4 +41,6 @@ public static class ErrorCodes
     public const string Suspended = "account_suspended";
     public const string Blocked = "blocked";
     public const string Profanity = "profanity_detected";
+    public const string RateLimited = "rate_limited";
+    public const string PendingReview = "pending_review";
 }

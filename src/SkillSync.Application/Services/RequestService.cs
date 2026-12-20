@@ -22,8 +22,17 @@ public sealed class RequestService(
     IRepository<UserSkill> userSkills,
     IUnitOfWork uow,
     IClock clock,
-    Mapping mapping)
+    Mapping mapping,
+    IRepository<MessageAttachment>? attachments = null,
+    IRealtimeNotifier? realtime = null,
+    IExternalEmailNotifier? email = null)
 {
+    // Anti-abuse rate limits (2026-12-20): clear Arabic rejection, stable code.
+    public const int MaxRequestsPerDay = 10;
+    public const int MaxOffersPerDay = 30;
+    public const int MaxMessagesPerHour = 100;
+    public const long MaxAttachmentBytes = 5 * 1024 * 1024;
+
     public async Task<Result<RequestDto>> CreateAsync(Guid requesterId, CreateRequestRequest req, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(req.Title) || string.IsNullOrWhiteSpace(req.Description))
@@ -55,6 +64,13 @@ public sealed class RequestService(
                 "مهلة تقديم العروض يجب أن تكون في المستقبل وبحد أقصى 90 يوماً");
         if (ProfanityFilter.ContainsProfanity(req.Title + " " + req.Description + " " + req.ExchangeOffer))
             return Result<RequestDto>.Failure(ErrorCodes.Profanity, "النص يحتوي ألفاظاً غير مقبولة");
+        var requester = await users.GetByIdAsync(requesterId, ct);
+        if (requester is null)
+            return Result<RequestDto>.Failure(ErrorCodes.NotFound, "المستخدم غير موجود");
+        if (requests.Query().Count(r => r.RequesterId == requesterId
+                && r.CreatedAtUtc >= clock.UtcNow.AddDays(-1)) >= MaxRequestsPerDay)
+            return Result<RequestDto>.Failure(ErrorCodes.RateLimited,
+                $"وصلت لحد الطلبات اليومي ({MaxRequestsPerDay} طلبات) — حاول غداً");
         var skill = await skills.GetByIdAsync(req.SkillId, ct);
         if (skill is null || !skill.IsActive)
             return Result<RequestDto>.Failure(ErrorCodes.NotFound, "المهارة غير موجودة");
@@ -82,9 +98,17 @@ public sealed class RequestService(
             City = req.City.Trim(),
             OfferDeadlineUtc = req.OfferDeadlineUtc,
             Status = RequestStatus.Open,
+            // Unreviewed accounts' requests wait for admin approval (2026-12-20).
+            IsPendingReview = requester.ModerationStatus != ModerationStatus.Approved,
             CreatedAtUtc = clock.UtcNow,
         };
         await requests.AddAsync(request, ct);
+        if (request.IsPendingReview)
+        {
+            // Not published yet: no tender/target notifications until approved.
+            await uow.SaveChangesAsync(ct);
+            return Result<RequestDto>.Success(await ToDtoAsync(request, ct));
+        }
         if (req.TargetProviderId is not null)
             await NotifyAsync(req.TargetProviderId.Value, NotificationKind.System,
                 "طلب خدمة جديد موجّه إليك", request.Title, request.Id, ct);
@@ -115,7 +139,7 @@ public sealed class RequestService(
         var blockedIds = blocks.Query().Where(b => b.BlockerId == viewerId)
             .Select(b => b.BlockedId).ToHashSet();
         var list = requests.Query()
-            .Where(r => r.Status == RequestStatus.Open && r.RequesterId != viewerId
+            .Where(r => r.Status == RequestStatus.Open && !r.IsPendingReview && r.RequesterId != viewerId
                 && (r.TargetProviderId == null || r.TargetProviderId == viewerId))
             .OrderByDescending(r => r.CreatedAtUtc).ToList()
             .Where(r => !blockedIds.Contains(r.RequesterId));
@@ -148,6 +172,8 @@ public sealed class RequestService(
     {
         var request = await requests.GetByIdAsync(requestId, ct);
         if (request is null || request.Status == RequestStatus.Hidden)
+            return Result<RequestDetailDto>.Failure(ErrorCodes.NotFound, "الطلب غير موجود");
+        if (request.IsPendingReview && viewerId != request.RequesterId)
             return Result<RequestDetailDto>.Failure(ErrorCodes.NotFound, "الطلب غير موجود");
         var isParty = viewerId == request.RequesterId || viewerId == request.ProviderId;
         var myOffer = await offers.FirstOrDefaultAsync(
@@ -193,6 +219,17 @@ public sealed class RequestService(
                 "مدة التنفيذ يجب أن تكون بين يوم و365 يوماً");
         if ((req.Terms?.Length ?? 0) > 1000)
             return Result<OfferDto>.Failure(ErrorCodes.Validation, "شروط العرض طويلة جداً");
+        if (request.IsPendingReview)
+            return Result<OfferDto>.Failure(ErrorCodes.PendingReview,
+                "هذا الطلب بانتظار مراجعة الإدارة ولم يُنشر بعد");
+        var provider = await users.GetByIdAsync(providerId, ct);
+        if (provider is null || provider.ModerationStatus != ModerationStatus.Approved)
+            return Result<OfferDto>.Failure(ErrorCodes.PendingReview,
+                "حسابك قيد مراجعة الإدارة — يمكنك تقديم العروض بعد اعتماد الحساب");
+        if (offers.Query().Count(o => o.ProviderId == providerId
+                && o.CreatedAtUtc >= clock.UtcNow.AddDays(-1)) >= MaxOffersPerDay)
+            return Result<OfferDto>.Failure(ErrorCodes.RateLimited,
+                $"وصلت لحد العروض اليومي ({MaxOffersPerDay} عرضاً) — حاول غداً");
         if (request.RequesterId == providerId)
             return Result<OfferDto>.Failure(ErrorCodes.Validation, "لا يمكنك تقديم عرض على طلبك");
         if (request.TargetProviderId is not null && request.TargetProviderId != providerId)
@@ -239,6 +276,8 @@ public sealed class RequestService(
         await NotifyAsync(request.RequesterId, NotificationKind.OfferReceived,
             "عرض جديد على طلبك", request.Title, request.Id, ct);
         await uow.SaveChangesAsync(ct);
+        await EmailAlertAsync(request.RequesterId, "SkillSync — عرض جديد على طلبك",
+            $"وصلك عرض جديد على طلبك «{request.Title}». افتح المنصة لمقارنته مع بقية العروض.", ct);
         return Result<OfferDto>.Success(await ToOfferDtoAsync(offer, ct));
     }
 
@@ -385,15 +424,32 @@ public sealed class RequestService(
             changed = true;
         }
         if (changed) await uow.SaveChangesAsync(ct);
+        var ids = list.Select(m => m.Id).ToHashSet();
+        var files = attachments is null
+            ? new Dictionary<Guid, MessageAttachment>()
+            : attachments.Query().Where(a => ids.Contains(a.MessageId)).ToList()
+                .ToDictionary(a => a.MessageId);
         var dtos = new List<MessageDto>();
         foreach (var m in list)
+        {
+            files.TryGetValue(m.Id, out var file);
             dtos.Add(new MessageDto(m.Id, m.RequestId, m.SenderId,
                 await mapping.NameOfAsync(m.SenderId, ct), m.Body, m.CreatedAtUtc,
-                m.SenderId == userId, m.ReadAtUtc));
+                m.SenderId == userId, m.ReadAtUtc,
+                file?.FileName, file?.ContentType, file?.SizeBytes));
+        }
         return Result<IReadOnlyList<MessageDto>>.Success(dtos);
     }
 
-    public async Task<Result<MessageDto>> SendMessageAsync(Guid userId, Guid requestId, string body, CancellationToken ct = default)
+    public async Task<Result<MessageDto>> SendMessageAsync(Guid userId, Guid requestId, string body,
+        CancellationToken ct = default)
+        => await SendMessageAsync(userId, requestId, body, null, null, null, ct);
+
+    /// <summary>Message with an optional image/PDF attachment (type checked by
+    /// magic bytes, max 5 MB) — 2026-12-20.</summary>
+    public async Task<Result<MessageDto>> SendMessageAsync(Guid userId, Guid requestId, string body,
+        string? attachmentFileName, string? attachmentContentType, byte[]? attachmentData,
+        CancellationToken ct = default)
     {
         var request = await requests.GetByIdAsync(requestId, ct);
         if (request is null) return Result<MessageDto>.Failure(ErrorCodes.NotFound, "الطلب غير موجود");
@@ -401,8 +457,24 @@ public sealed class RequestService(
             return Result<MessageDto>.Failure(ErrorCodes.Forbidden, "الرسائل بين طرفي الطلب فقط");
         if (request.Status is not (RequestStatus.InProgress or RequestStatus.Completed))
             return Result<MessageDto>.Failure(ErrorCodes.InvalidState, "التراسل يفتح بعد قبول عرض");
-        if (string.IsNullOrWhiteSpace(body) || body.Length > 2000)
+        var hasAttachment = attachmentData is { Length: > 0 };
+        if ((string.IsNullOrWhiteSpace(body) && !hasAttachment) || body.Length > 2000)
             return Result<MessageDto>.Failure(ErrorCodes.Validation, "نص الرسالة مطلوب وبحد أقصى 2000 حرف");
+        string? detectedType = null;
+        if (hasAttachment)
+        {
+            if (attachmentData!.Length > MaxAttachmentBytes)
+                return Result<MessageDto>.Failure(ErrorCodes.Validation,
+                    "حجم المرفق أكبر من 5 ميغابايت");
+            detectedType = DetectAttachmentType(attachmentData);
+            if (detectedType is null)
+                return Result<MessageDto>.Failure(ErrorCodes.Validation,
+                    "نوع المرفق غير مسموح — الصور (PNG/JPG/WebP) وPDF فقط");
+        }
+        if (messages.Query().Count(m => m.SenderId == userId
+                && m.CreatedAtUtc >= clock.UtcNow.AddHours(-1)) >= MaxMessagesPerHour)
+            return Result<MessageDto>.Failure(ErrorCodes.RateLimited,
+                $"وصلت لحد الرسائل ({MaxMessagesPerHour} رسالة بالساعة) — انتظر قليلاً");
         if (ProfanityFilter.ContainsProfanity(body))
             return Result<MessageDto>.Failure(ErrorCodes.Profanity, "الرسالة تحتوي ألفاظاً غير مقبولة");
         var other = userId == request.RequesterId ? request.ProviderId!.Value : request.RequesterId;
@@ -413,10 +485,25 @@ public sealed class RequestService(
             RequestId = requestId, SenderId = userId, Body = body.Trim(), CreatedAtUtc = clock.UtcNow,
         };
         await messages.AddAsync(message, ct);
+        MessageAttachment? file = null;
+        if (hasAttachment && attachments is not null)
+        {
+            file = new MessageAttachment
+            {
+                MessageId = message.Id,
+                FileName = Path.GetFileName(attachmentFileName ?? "attachment"),
+                ContentType = detectedType!, SizeBytes = attachmentData!.Length,
+                Data = attachmentData, CreatedAtUtc = clock.UtcNow,
+            };
+            await attachments.AddAsync(file, ct);
+        }
         await NotifyAsync(other, NotificationKind.Message, "رسالة جديدة", request.Title, request.Id, ct);
         await uow.SaveChangesAsync(ct);
+        await EmailAlertAsync(other, "SkillSync — رسالة جديدة",
+            $"وصلك رسالة جديدة بخصوص «{request.Title}». افتح المنصة للرد.", ct);
         return Result<MessageDto>.Success(new MessageDto(message.Id, requestId, userId,
-            await mapping.NameOfAsync(userId, ct), message.Body, message.CreatedAtUtc, true, null));
+            await mapping.NameOfAsync(userId, ct), message.Body, message.CreatedAtUtc, true, null,
+            file?.FileName, file?.ContentType, file?.SizeBytes));
     }
 
     // ---------- Notifications ----------
@@ -441,11 +528,62 @@ public sealed class RequestService(
 
     public async Task NotifyAsync(Guid userId, NotificationKind kind, string title, string body,
         Guid? requestId, CancellationToken ct = default)
-        => await notifications.AddAsync(new Notification
+    {
+        await notifications.AddAsync(new Notification
         {
             UserId = userId, Kind = kind, Title = title, Body = body,
             RelatedRequestId = requestId, CreatedAtUtc = clock.UtcNow,
         }, ct);
+        // Live push over SignalR; the stored notification stays the source of truth.
+        if (realtime is not null)
+        {
+            try { await realtime.NotifyUserAsync(userId, kind.ToString(), title, body, requestId, ct); }
+            catch { /* a dead socket must not fail the operation */ }
+        }
+    }
+
+    /// <summary>External e-mail alert via the provider abstraction. Unconfigured
+    /// reports not-sent explicitly; it never blocks the in-platform flow.</summary>
+    private async Task EmailAlertAsync(Guid userId, string subject, string body, CancellationToken ct)
+    {
+        if (email is null) return;
+        var user = await users.GetByIdAsync(userId, ct);
+        if (user is null || string.IsNullOrWhiteSpace(user.Email)) return;
+        try { await email.SendAsync(user.Email, subject, body, ct); }
+        catch { /* external alerts are best-effort beside stored notifications */ }
+    }
+
+    /// <summary>Attachment download for the two parties of the request only.</summary>
+    public async Task<(byte[] Data, string ContentType, string FileName)?> DownloadAttachmentAsync(
+        Guid userId, Guid messageId, CancellationToken ct = default)
+    {
+        if (attachments is null) return null;
+        var message = await messages.GetByIdAsync(messageId, ct);
+        if (message is null) return null;
+        var request = await requests.GetByIdAsync(message.RequestId, ct);
+        if (request is null || (userId != request.RequesterId && userId != request.ProviderId))
+            return null;
+        var file = await attachments.FirstOrDefaultAsync(a => a.MessageId == messageId, ct);
+        return file is null ? null : (file.Data, file.ContentType, file.FileName);
+    }
+
+    /// <summary>Magic-byte type check — the declared content type is not trusted.</summary>
+    public static string? DetectAttachmentType(byte[] data)
+    {
+        if (data.Length >= 8 && data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47)
+            return "image/png";
+        if (data.Length >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF)
+            return "image/jpeg";
+        if (data.Length >= 12 && data[0] == (byte)'R' && data[1] == (byte)'I'
+            && data[2] == (byte)'F' && data[3] == (byte)'F'
+            && data[8] == (byte)'W' && data[9] == (byte)'E'
+            && data[10] == (byte)'B' && data[11] == (byte)'P')
+            return "image/webp";
+        if (data.Length >= 4 && data[0] == (byte)'%' && data[1] == (byte)'P'
+            && data[2] == (byte)'D' && data[3] == (byte)'F')
+            return "application/pdf";
+        return null;
+    }
 
     private async Task<bool> IsBlockedEitherWayAsync(Guid a, Guid b, CancellationToken ct)
         => await blocks.AnyAsync(x => (x.BlockerId == a && x.BlockedId == b)
@@ -465,7 +603,8 @@ public sealed class RequestService(
             r.RequesterConfirmedAtUtc is not null, r.ProviderConfirmedAtUtc is not null,
             r.OfferDeadlineUtc,
             r.Status == RequestStatus.Open
-                && (r.OfferDeadlineUtc is null || clock.UtcNow < r.OfferDeadlineUtc));
+                && (r.OfferDeadlineUtc is null || clock.UtcNow < r.OfferDeadlineUtc),
+            r.IsPendingReview);
     }
 
     private async Task<OfferDto> ToOfferDtoAsync(Offer o, CancellationToken ct)

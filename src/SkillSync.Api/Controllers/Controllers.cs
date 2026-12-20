@@ -33,6 +33,12 @@ public sealed class ProfilesController(ProfileService profiles, DiscoveryService
     public async Task<IActionResult> Skills(CancellationToken ct)
         => Ok(await profiles.ListSkillsAsync(ct));
 
+    /// <summary>Skill suggestions while typing (Arabic-normalized).</summary>
+    [HttpGet("skills/suggest")]
+    [RequireAction(Actions.DiscoverySearch)]
+    public IActionResult SuggestSkills([FromQuery] string? q)
+        => Ok(profiles.SuggestSkills(q));
+
     [HttpGet("profiles/{userId:guid}")]
     [RequireAction(Actions.DiscoverySearch)]
     public async Task<IActionResult> Profile(Guid userId, CancellationToken ct)
@@ -228,6 +234,34 @@ public sealed class RequestsController(RequestService requests, TrustService tru
     public async Task<IActionResult> SendMessage(Guid id, SendMessageRequest req, CancellationToken ct)
         => FromResult(await requests.SendMessageAsync(User.UserId(), id, req.Body ?? "", ct));
 
+    /// <summary>Message with an image/PDF attachment (multipart, max 5 MB).</summary>
+    [HttpPost("{id:guid}/messages/attachment")]
+    [RequireAction(Actions.MessagesSend)]
+    [RequestSizeLimit(6 * 1024 * 1024)]
+    public async Task<IActionResult> SendMessageWithAttachment(
+        Guid id, [FromForm] string? body, IFormFile? file, CancellationToken ct)
+    {
+        byte[]? data = null;
+        if (file is { Length: > 0 })
+        {
+            using var stream = new MemoryStream();
+            await file.CopyToAsync(stream, ct);
+            data = stream.ToArray();
+        }
+        return FromResult(await requests.SendMessageAsync(User.UserId(), id, body ?? "",
+            file?.FileName, file?.ContentType, data, ct));
+    }
+
+    [HttpGet("messages/{messageId:guid}/attachment")]
+    [RequireAction(Actions.MessagesView)]
+    public async Task<IActionResult> DownloadAttachment(Guid messageId, CancellationToken ct)
+    {
+        var file = await requests.DownloadAttachmentAsync(User.UserId(), messageId, ct);
+        return file is null
+            ? NotFound(new { code = "not_found", message = "المرفق غير موجود" })
+            : File(file.Value.Data, file.Value.ContentType, file.Value.FileName);
+    }
+
     [HttpPost("{id:guid}/rating")]
     [RequireAction(Actions.RatingsCreate)]
     public async Task<IActionResult> Rate(Guid id, CreateRatingRequest req, CancellationToken ct)
@@ -262,6 +296,15 @@ public sealed class TrustController(RequestService requests, TrustService trust)
     [RequireAction(Actions.BlocksManageOwn)]
     public async Task<IActionResult> Unblock(Guid userId, CancellationToken ct)
         => FromResult(await trust.UnblockAsync(User.UserId(), userId, ct));
+}
+
+/// <summary>Public landing data — visitors before registration, no auth.</summary>
+[ApiController]
+[Route("api/public")]
+public sealed class PublicController(LandingService landing) : ApiControllerBase
+{
+    [HttpGet("landing")]
+    public IActionResult Landing() => Ok(landing.Get());
 }
 
 [ApiController]
@@ -320,6 +363,35 @@ public sealed class AdminController(AdminService admin) : ApiControllerBase
     [RequireAction(Actions.AdminManageSkills)]
     public async Task<IActionResult> CreateSkill(CreateSkillRequest req, CancellationToken ct)
         => FromResult(await admin.CreateSkillAsync(req, ct));
+
+    [HttpGet("insights")]
+    [RequireAction(Actions.AdminViewStats)]
+    public IActionResult Insights() => Ok(admin.Insights());
+
+    [HttpGet("review-queue")]
+    [RequireAction(Actions.AdminModerateUsers)]
+    public IActionResult ReviewQueue() => Ok(admin.ReviewQueue());
+
+    [HttpPost("users/{id:guid}/approve")]
+    [RequireAction(Actions.AdminModerateUsers)]
+    public async Task<IActionResult> ApproveUser(Guid id, CancellationToken ct)
+        => FromResult(await admin.ReviewUserAsync(id, true, ct));
+
+    [HttpPost("users/{id:guid}/reject")]
+    [RequireAction(Actions.AdminModerateUsers)]
+    public async Task<IActionResult> RejectUser(Guid id, CancellationToken ct)
+        => FromResult(await admin.ReviewUserAsync(id, false, ct));
+
+    [HttpGet("abuse-flags")]
+    [RequireAction(Actions.AdminViewReports)]
+    public async Task<IActionResult> AbuseFlags(CancellationToken ct)
+        => Ok(await admin.ListAbuseFlagsAsync(ct));
+
+    [HttpPost("abuse-flags/{id:guid}/resolve")]
+    [RequireAction(Actions.AdminViewReports)]
+    public async Task<IActionResult> ResolveAbuseFlag(
+        Guid id, ResolveAbuseFlagRequest req, CancellationToken ct)
+        => FromResult(await admin.ResolveAbuseFlagAsync(id, req.Status ?? "", ct));
 
     [HttpGet("logs")]
     [RequireAction(Actions.AdminViewLogs)]

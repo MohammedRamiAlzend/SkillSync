@@ -10,3 +10,5 @@ ASP.NET Core API host: composition root, JWT bearer auth, CORS, Scalar in Develo
 - `appsettings.json`
 - `skillsync-dev.db-shm`
 - `skillsync-dev.db-wal`
+
+Live notifications: SignalR hub in `Hubs/` at `/hubs/notifications`.

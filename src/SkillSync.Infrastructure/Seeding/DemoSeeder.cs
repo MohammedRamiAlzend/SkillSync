@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using SkillSync.Application.Abstractions;
+using SkillSync.Application.Services;
 using SkillSync.Domain.Entities;
 using SkillSync.Infrastructure.Persistence;
 
@@ -351,6 +352,64 @@ public sealed class DemoSeeder(AppDbContext db, IPasswordHasher hasher)
             ReporterId = users["hadi.data"].Id, ReportedUserId = users["samir.fix"].Id,
             Reason = "تأخر عن موعد متفق عليه مرتين دون اعتذار (بلاغ تجريبي لعرض لوحة الإشراف).",
             Status = ReportStatus.Open, CreatedAtUtc = now.AddHours(-6),
+        });
+
+        // ---- Completion batch demo data (2026-12-20) ----
+        // Normalized Arabic search text for skills and profiles.
+        foreach (var skill in skills)
+            skill.SearchText = ArabicNormalizer.Normalize(
+                $"{skill.NameAr} {skill.NameEn} {skill.Category}");
+        foreach (var user in users.Values.Append(admin))
+            user.SearchText = ArabicNormalizer.Normalize(
+                $"{user.DisplayName} {user.City} {user.ProfessionalTitle} {user.Bio} {user.Username}");
+
+        // A new account awaiting content review, with an unpublished request.
+        var pendingUser = new User
+        {
+            Username = "fadi.new", Email = "fadi.new@example.com",
+            PasswordHash = hasher.Hash(DemoPassword), DisplayName = "فادي جديد",
+            City = "اللاذقية", Bio = "حساب جديد بانتظار مراجعة الإدارة قبل النشر.",
+            AvatarColor = "#a97a24", PublicSlug = "fadi.new",
+            ModerationStatus = ModerationStatus.PendingReview,
+            CreatedAtUtc = now.AddHours(-5),
+        };
+        pendingUser.SearchText = ArabicNormalizer.Normalize(
+            $"{pendingUser.DisplayName} {pendingUser.City} {pendingUser.Bio}");
+        db.Users.Add(pendingUser);
+        db.ServiceRequests.Add(new ServiceRequest
+        {
+            RequesterId = pendingUser.Id, SkillId = S("Logo Design").Id,
+            Title = "شعار لمقهى جديد على الكورنيش",
+            Description = "طلب من حساب جديد — لا يظهر للعامة قبل اعتماد الحساب.",
+            ExchangeOffer = "قهوة مجانية لمدة شهر", City = "اللاذقية",
+            Status = RequestStatus.Open, IsPendingReview = true,
+            CreatedAtUtc = now.AddHours(-4),
+        });
+
+        // A message with an image attachment (1x1 PNG) in the live conversation.
+        var attachmentMessage = new Message
+        {
+            RequestId = progress.Id, SenderId = users["layla.design"].Id,
+            Body = "هي أول مسودة للشعار، شو رأيك بالألوان؟",
+            CreatedAtUtc = now.AddHours(-3),
+        };
+        db.Messages.Add(attachmentMessage);
+        var png = Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=");
+        db.MessageAttachments.Add(new MessageAttachment
+        {
+            MessageId = attachmentMessage.Id, FileName = "logo-draft.png",
+            ContentType = "image/png", SizeBytes = png.Length, Data = png,
+            CreatedAtUtc = now.AddHours(-3),
+        });
+
+        // A flagged reciprocal-rating pattern for the admin queue.
+        db.AbuseFlags.Add(new AbuseFlag
+        {
+            Kind = "reciprocal_ratings",
+            UserAId = users["samir.fix"].Id, UserBId = users["hadi.data"].Id,
+            Detail = "نمط تجريبي: تقييمات خمس نجوم متبادلة متكررة خلال 30 يوماً — بانتظار مراجعة الإدارة",
+            Status = AbuseFlagStatus.Open, CreatedAtUtc = now.AddHours(-2),
         });
 
         await db.SaveChangesAsync(ct);

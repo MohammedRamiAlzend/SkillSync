@@ -23,9 +23,23 @@ a live preview rendered by the same component customers see. Works pin
 
 ## Files
 
+- `MOBILE-README.md`
+- `android/`
+- `capacitor.config.ts`
 - `index.html`
+- `ios/`
+- `resources/`
 - `package-lock.json`
 - `package.json`
 - `tsconfig.json`
 - `tsconfig.tsbuildinfo`
 - `vite.config.ts`
+
+Visitors see a public landing page (real counts, featured providers, latest
+open requests) before registering. Discovery search suggests skills while
+typing (Arabic-normalized on the server). Messages carry image/PDF
+attachments, notifications arrive live over SignalR, new accounts see a
+pending-review banner, and the admin panel shows growth/activity, the
+content-review queue and rating-abuse flags. The same code ships as
+Android/iOS apps via Capacitor — see `MOBILE-README.md`; icon/splash
+sources are in `resources/`, native projects in `android/` and `ios/`.

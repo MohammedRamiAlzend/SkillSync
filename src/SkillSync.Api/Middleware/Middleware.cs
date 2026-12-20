@@ -119,7 +119,9 @@ public abstract class ApiControllerBase : ControllerBase
         {
             ErrorCodes.Validation or ErrorCodes.Profanity => StatusCodes.Status400BadRequest,
             ErrorCodes.Unauthorized => StatusCodes.Status401Unauthorized,
-            ErrorCodes.Forbidden or ErrorCodes.Suspended or ErrorCodes.Blocked => StatusCodes.Status403Forbidden,
+            ErrorCodes.Forbidden or ErrorCodes.Suspended or ErrorCodes.Blocked
+                or ErrorCodes.PendingReview => StatusCodes.Status403Forbidden,
+            ErrorCodes.RateLimited => StatusCodes.Status429TooManyRequests,
             ErrorCodes.NotFound => StatusCodes.Status404NotFound,
             ErrorCodes.Conflict or ErrorCodes.InvalidState => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest,

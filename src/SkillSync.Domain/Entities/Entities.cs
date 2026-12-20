@@ -8,6 +8,9 @@ public enum ReportStatus { Open = 1, Reviewed = 2, Dismissed = 3 }
 public enum CompensationType { Exchange = 1, Money = 2, Either = 3 }
 public enum Currency { Syp = 1, Usd = 2 }
 public enum NotificationKind { OfferReceived = 1, OfferAccepted = 2, OfferRejected = 3, Message = 4, Completed = 5, Rating = 6, System = 7, TenderPublished = 8 }
+/// <summary>New accounts' content is reviewed before it is published (2026-12-20).</summary>
+public enum ModerationStatus { PendingReview = 1, Approved = 2, Rejected = 3 }
+public enum AbuseFlagStatus { Open = 1, Dismissed = 2, Confirmed = 3 }
 
 public abstract class Entity
 {
@@ -43,6 +46,9 @@ public sealed class User : Entity
     public string CvFileName { get; set; } = "";
     public long CvSizeBytes { get; set; }
     public byte[]? CvData { get; set; }
+    public ModerationStatus ModerationStatus { get; set; } = ModerationStatus.Approved;
+    /// <summary>Normalized Arabic search text (name, city, title, bio).</summary>
+    public string SearchText { get; set; } = "";
     public bool IsAdmin { get; set; }
     public bool IsSuspended { get; set; }
     public bool IsHidden { get; set; }
@@ -55,6 +61,8 @@ public sealed class Skill : Entity
     public string NameEn { get; set; } = "";
     public string Category { get; set; } = "";
     public bool IsActive { get; set; } = true;
+    /// <summary>Normalized Arabic/English search text for suggestions.</summary>
+    public string SearchText { get; set; } = "";
 }
 
 public sealed class UserSkill : Entity
@@ -134,6 +142,9 @@ public sealed class ServiceRequest : Entity
     public DateTime? CompletedAtUtc { get; set; }
     public DateTime? CancelledAtUtc { get; set; }
     public string CancelReason { get; set; } = "";
+    /// <summary>Created while the requester's account awaited review: not
+    /// published (not listed, no tender notifications) until approval.</summary>
+    public bool IsPendingReview { get; set; }
 
     public bool CanTransitionTo(RequestStatus next) => (Status, next) switch
     {
@@ -171,6 +182,29 @@ public sealed class Message : Entity
     public Guid SenderId { get; set; }
     public string Body { get; set; } = "";
     public DateTime? ReadAtUtc { get; set; }
+}
+
+/// <summary>File attached to a message (image or PDF, max 5 MB, type checked
+/// by magic bytes). Stored with the message like the uploaded CV.</summary>
+public sealed class MessageAttachment : Entity
+{
+    public Guid MessageId { get; set; }
+    public string FileName { get; set; } = "";
+    public string ContentType { get; set; } = "";
+    public long SizeBytes { get; set; }
+    public byte[] Data { get; set; } = [];
+}
+
+/// <summary>Suspicious pattern flagged for admin review, e.g. reciprocal
+/// five-star ratings between the same pair of accounts (2026-12-20).</summary>
+public sealed class AbuseFlag : Entity
+{
+    public string Kind { get; set; } = "";
+    public Guid UserAId { get; set; }
+    public Guid UserBId { get; set; }
+    public Guid? RelatedRatingId { get; set; }
+    public string Detail { get; set; } = "";
+    public AbuseFlagStatus Status { get; set; } = AbuseFlagStatus.Open;
 }
 
 public sealed class Notification : Entity

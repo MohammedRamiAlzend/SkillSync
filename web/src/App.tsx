@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import * as signalR from '@microsoft/signalr';
 import {
   api, ApiError, getToken, setToken,
-  type AdminStatsDto, type AdminUserDto, type DiscoveryCardDto, type MessageDto,
+  type AbuseFlagDto, type AdminInsightsDto, type AdminStatsDto, type AdminUserDto,
+  type DiscoveryCardDto, type LandingDto, type MessageDto,
   type NotificationDto, type PublicProfileDto, type ReportDto, type RequestDetailDto,
   type RequestDto, type SkillDto, type SystemLogDto, type UserDto,
 } from './api/client';
@@ -80,6 +82,23 @@ export default function App() {
     }).catch(() => setToken(null));
   }, []);
 
+  // Live notifications over SignalR (2026-12-20): badge + toast, no refresh.
+  useEffect(() => {
+    if (!user) return;
+    const base = (import.meta.env.VITE_API_BASE as string | undefined) ?? '';
+    const connection = new signalR.HubConnectionBuilder()
+      .withUrl(`${base}/hubs/notifications`, { accessTokenFactory: () => getToken() ?? '' })
+      .withAutomaticReconnect()
+      .build();
+    connection.on('notification', (n: { title: string }) => {
+      setUnread((c) => c + 1);
+      notify(n.title);
+      window.dispatchEvent(new CustomEvent('skillsync:notification'));
+    });
+    connection.start().catch(() => undefined);
+    return () => { connection.stop().catch(() => undefined); };
+  }, [user, notify]);
+
   useEffect(() => {
     if (!user) return;
     api.skills().then(setSkills).catch(fail);
@@ -150,7 +169,10 @@ export default function App() {
       </header>
 
       <main className="container">
-        {!user && <Hero t={t} onStart={() => setAuthOpen(true)} />}
+        {!user && <Hero lang={lang} t={t} onStart={() => setAuthOpen(true)} />}
+        {user && user.moderationStatus === 'PendingReview' && (
+          <p className="pending-banner" role="status">{t.pendingReviewBanner}</p>
+        )}
         {user && view.name === 'discover' && (
           <Discover lang={lang} t={t} skills={skills} fail={fail}
             openProfile={(id) => setView({ name: 'profile', userId: id })} />
@@ -202,7 +224,9 @@ export default function App() {
 }
 
 
-function Hero({ t, onStart }: { t: T; onStart: () => void }) {
+function Hero({ lang, t, onStart }: { lang: Lang; t: T; onStart: () => void }) {
+  const [landing, setLanding] = useState<LandingDto | null>(null);
+  useEffect(() => { api.landing().then(setLanding).catch(() => undefined); }, []);
   const ledger: [string, string, string, string][] = [
     [t.ledger1a, t.ledger1aCity, t.ledger1b, t.ledger1bCity],
     [t.ledger2a, t.ledger2aCity, t.ledger2b, t.ledger2bCity],
@@ -234,6 +258,49 @@ function Hero({ t, onStart }: { t: T; onStart: () => void }) {
           ))}
         </div>
       </div>
+      {landing && (
+        <>
+          <div className="landing-stats" aria-label={t.stats}>
+            <div><b>{landing.providersCount}</b><span>{t.landingProviders}</span></div>
+            <div><b>{landing.skillsCount}</b><span>{t.landingSkills}</span></div>
+            <div><b>{landing.openRequestsCount}</b><span>{t.landingOpen}</span></div>
+            <div><b>{landing.completedCount}</b><span>{t.landingCompleted}</span></div>
+          </div>
+          <h2 className="landing-head">{t.featuredProviders}</h2>
+          <div className="grid">
+            {landing.featuredProviders.map((p, i) => (
+              <article key={i} className="card person-card">
+                <div className="person-head">
+                  <div>
+                    <b className="person-name">{p.displayName}</b>
+                    <small className="muted">{p.professionalTitle || p.city} · {p.city}</small>
+                  </div>
+                  <span className="rating-chip">★ {p.averageRating} ({p.ratingsCount})</span>
+                </div>
+                <p className="exchange"><b>{t.offers}:</b> {p.offeredSkills.join('، ')}</p>
+              </article>
+            ))}
+          </div>
+          <h2 className="landing-head">{t.latestOpenRequests}</h2>
+          <div className="list">
+            {landing.openRequests.map((r, i) => (
+              <article key={i} className="card request-card">
+                <b>{r.title}</b>
+                <p className="muted small">{r.skillNameAr} · {r.city}
+                  {r.budgetAmount !== null && <> · {t.budget}: {money(r.budgetAmount, r.budgetCurrency, lang, t)}</>}
+                </p>
+              </article>
+            ))}
+          </div>
+          <h2 className="landing-head">{t.browseCategories}</h2>
+          <div className="chip-row">
+            {landing.skillCategories.map((c) => <span key={c} className="chip">{c}</span>)}
+          </div>
+          <p className="landing-cta">
+            <button className="primary-btn big" onClick={onStart}>{t.joinNow}</button>
+          </p>
+        </>
+      )}
       <div className="how">
         <h2>{t.howItWorks}</h2>
         <div className="steps">
@@ -366,6 +433,14 @@ function Discover({ lang, t, skills, fail, openProfile }: {
   const [skillId, setSkillId] = useState('');
   const [city, setCity] = useState('');
   const [minRating, setMinRating] = useState('');
+  const [suggestions, setSuggestions] = useState<SkillDto[]>([]);
+  useEffect(() => {
+    if (query.trim().length < 2) { setSuggestions([]); return; }
+    const timer = window.setTimeout(() => {
+      api.suggestSkills(query).then(setSuggestions).catch(() => setSuggestions([]));
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [query]);
 
   const load = useCallback(() => {
     const params = new URLSearchParams();
@@ -381,8 +456,21 @@ function Discover({ lang, t, skills, fail, openProfile }: {
   return (
     <section>
       <div className="filters card">
-        <input placeholder={t.searchPlaceholder} value={query}
-          onChange={(e) => setQuery(e.target.value)} />
+        <div className="suggest-wrap">
+          <input placeholder={t.searchPlaceholder} value={query}
+            onChange={(e) => setQuery(e.target.value)} />
+          {suggestions.length > 0 && (
+            <div className="suggest-list" role="listbox">
+              {suggestions.map((s) => (
+                <button key={s.id} role="option" aria-selected="false"
+                  onClick={() => { setSkillId(s.id); setQuery(''); setSuggestions([]); }}>
+                  {lang === 'ar' ? s.nameAr : s.nameEn}
+                  <small className="muted"> · {s.category}</small>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <select value={skillId} onChange={(e) => setSkillId(e.target.value)}>
           <option value="">{t.allSkills}</option>
           {skills.map((s) => (
@@ -1245,6 +1333,7 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
   const [messages, setMessages] = useState<MessageDto[]>([]);
   const [offerForm, setOfferForm] = useState({ message: '', exchangeTerms: '', compensationType: 'Exchange', priceAmount: '', priceCurrency: 'Syp', deliveryDays: '7', terms: '' });
   const [draft, setDraft] = useState('');
+  const [attachment, setAttachment] = useState<File | null>(null);
   const [stars, setStars] = useState(5);
   const [comment, setComment] = useState('');
 
@@ -1256,6 +1345,12 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
     } catch (e) { fail(e); }
   }, [id, fail]);
   useEffect(() => { load(); }, [load]);
+  // Live message/notification push reloads the thread without manual refresh.
+  useEffect(() => {
+    const onPush = () => { load(); };
+    window.addEventListener('skillsync:notification', onPush);
+    return () => window.removeEventListener('skillsync:notification', onPush);
+  }, [load]);
 
   if (!detail) return <p className="muted">{t.loading}</p>;
   const r = detail.request;
@@ -1438,7 +1533,8 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
             {messages.map((m) => (
               <div key={m.id} className={m.isMine ? 'bubble mine' : 'bubble'}>
                 <small>{m.senderName} · {new Date(m.createdAtUtc).toLocaleString(lang === 'ar' ? 'ar' : 'en')}</small>
-                <p>{m.body}</p>
+                {m.body && <p>{m.body}</p>}
+                {m.attachmentFileName && <AttachmentView message={m} t={t} fail={fail} />}
               </div>
             ))}
           </div>
@@ -1450,8 +1546,17 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
                   act(async () => { await api.sendMessage(id, draft); setDraft(''); });
                 }
               }} />
-            <button className="primary-btn" disabled={!draft.trim()}
-              onClick={() => act(async () => { await api.sendMessage(id, draft); setDraft(''); })}>
+            <label className="ghost-btn attach-btn">
+              {attachment ? attachment.name : t.attachFile}
+              <input type="file" hidden accept="image/png,image/jpeg,image/webp,application/pdf"
+                onChange={(e) => setAttachment(e.target.files?.[0] ?? null)} />
+            </label>
+            <button className="primary-btn" disabled={!draft.trim() && !attachment}
+              onClick={() => act(async () => {
+                if (attachment) await api.sendMessageWithAttachment(id, draft, attachment);
+                else await api.sendMessage(id, draft);
+                setDraft(''); setAttachment(null);
+              })}>
               {t.send}
             </button>
           </div>
@@ -1475,6 +1580,32 @@ function RequestDetail({ lang, t, id, me, fail, notify, back, openProfile }: {
         </div>
       )}
     </section>
+  );
+}
+
+function AttachmentView({ message, t, fail }: {
+  message: MessageDto; t: T; fail: (e: unknown) => void;
+}) {
+  const [url, setUrl] = useState<string | null>(null);
+  const isImage = message.attachmentContentType?.startsWith('image/');
+  useEffect(() => {
+    if (!isImage) return;
+    let objectUrl: string | null = null;
+    api.attachmentUrl(message.id).then((u) => { objectUrl = u; setUrl(u); })
+      .catch(() => undefined);
+    return () => { if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [message.id, isImage]);
+  return (
+    <div className="attachment">
+      {isImage && url && <img src={url} alt={message.attachmentFileName ?? t.attachment} />}
+      <button className="link-btn" onClick={async () => {
+        try {
+          const u = url ?? await api.attachmentUrl(message.id);
+          const a = document.createElement('a');
+          a.href = u; a.download = message.attachmentFileName ?? 'attachment'; a.click();
+        } catch (e) { fail(e); }
+      }}>{t.downloadAttachment}: {message.attachmentFileName}</button>
+    </div>
   );
 }
 
@@ -1514,11 +1645,17 @@ function Admin({ lang, t, fail, notify }: {
   const [users, setUsers] = useState<AdminUserDto[]>([]);
   const [logs, setLogs] = useState<SystemLogDto[]>([]);
   const [skillForm, setSkillForm] = useState({ nameAr: '', nameEn: '', category: '' });
+  const [insights, setInsights] = useState<AdminInsightsDto | null>(null);
+  const [queue, setQueue] = useState<AdminUserDto[]>([]);
+  const [flags, setFlags] = useState<AbuseFlagDto[]>([]);
   const load = useCallback(() => {
     api.adminStats().then(setStats).catch(fail);
     api.adminReports().then(setReports).catch(fail);
     api.adminUsers().then(setUsers).catch(fail);
     api.adminLogs().then(setLogs).catch(fail);
+    api.adminInsights().then(setInsights).catch(fail);
+    api.adminReviewQueue().then(setQueue).catch(fail);
+    api.adminAbuseFlags().then(setFlags).catch(fail);
   }, [fail]);
   useEffect(() => { load(); }, [load]);
   const act = async (fn: () => Promise<unknown>) => {
@@ -1539,6 +1676,71 @@ function Admin({ lang, t, fail, notify }: {
         {statCards.map(([label, value]) => (
           <div key={label} className="card stat"><b>{value}</b><span>{label}</span></div>
         ))}
+      </div>
+
+      {insights && (
+        <>
+          <h3>{t.growthActivity}</h3>
+          <div className="stats-grid">
+            <div className="card stat"><b>{insights.completionRate}%</b><span>{t.completionRate}</span></div>
+            <div className="card stat"><b>{insights.averageRating}</b><span>{t.averageRating}</span></div>
+            <div className="card stat"><b>{insights.newUsersLast7Days}</b><span>{t.newUsersWeek}</span></div>
+            <div className="card stat"><b>{insights.activeUsersLast7Days}</b><span>{t.activeWeek}</span></div>
+          </div>
+          <div className="card activity-chart" aria-label={t.growthActivity}>
+            {insights.last14Days.map((d) => {
+              const total = d.newUsers + d.newRequests + d.newOffers + d.newMessages;
+              const max = Math.max(1, ...insights.last14Days.map(
+                (x) => x.newUsers + x.newRequests + x.newOffers + x.newMessages));
+              return (
+                <div key={d.date} className="activity-col" title={`${d.date}: ${total}`}>
+                  <div className="activity-bar" style={{ height: `${Math.max(4, (total / max) * 100)}%` }} />
+                  <small>{d.date.slice(5)}</small>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      <h3>{t.reviewQueue} ({queue.length})</h3>
+      <div className="list">
+        {queue.map((u) => (
+          <div key={u.id} className="card manage-row">
+            <div>
+              <b>{u.displayName}</b> <span className="muted">@{u.username} · {u.city}</span>
+              <span className="badge">{t.pendingReviewBadge}</span>
+              <p className="muted small">{u.requestsCount} {t.myRequests}</p>
+            </div>
+            <div className="actions-row">
+              <button className="primary-btn small"
+                onClick={() => act(() => api.adminUserAction(u.id, 'approve'))}>{t.approveAccount}</button>
+              <button className="danger-btn small"
+                onClick={() => act(() => api.adminUserAction(u.id, 'reject'))}>{t.rejectAccount}</button>
+            </div>
+          </div>
+        ))}
+        {queue.length === 0 && <p className="muted">{t.noResults}</p>}
+      </div>
+
+      <h3>{t.abuseFlags}</h3>
+      <div className="list">
+        {flags.map((f) => (
+          <div key={f.id} className="card">
+            <b>{f.userAName}</b> ⇄ <b>{f.userBName}</b>
+            <span className="badge">{f.status}</span>
+            <p>{f.detail}</p>
+            {f.status === 'Open' && (
+              <div className="actions-row">
+                <button className="danger-btn small"
+                  onClick={() => act(() => api.adminResolveAbuseFlag(f.id, 'Confirmed'))}>{t.confirmFlag}</button>
+                <button className="ghost-btn small"
+                  onClick={() => act(() => api.adminResolveAbuseFlag(f.id, 'Dismissed'))}>{t.dismissFlag}</button>
+              </div>
+            )}
+          </div>
+        ))}
+        {flags.length === 0 && <p className="muted">{t.noResults}</p>}
       </div>
 
       <h3>{t.reports}</h3>

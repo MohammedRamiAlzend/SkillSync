@@ -89,6 +89,18 @@ const ar = {
   offerTerms: 'شروط العرض (اختياري)', days: 'يوم', deliveryIn: 'التسليم خلال',
   sealedOffersNote: 'العروض مخفية: كل مقدّم يرى عرضه فقط، وصاحب الطلب يرى الكل مرتبة بالسعر والتقييم ومدة التنفيذ.',
   awardCriteria: 'مرتبة بالسعر ثم التقييم ثم مدة التنفيذ',
+  landingProviders: 'مقدّم خدمة', landingSkills: 'مهارة', landingOpen: 'طلب مفتوح الآن',
+  landingCompleted: 'تبادل مكتمل', featuredProviders: 'مقدّمون مميزون من المنصة',
+  latestOpenRequests: 'أحدث الطلبات المفتوحة', browseCategories: 'تصنيفات المهارات',
+  joinNow: 'انضم وابدأ التبادل', pendingReviewBanner: 'حسابك قيد مراجعة الإدارة: محتواك لا يُنشر للعامة قبل الاعتماد، ويمكنك تجهيز ملفك بانتظار ذلك.',
+  pendingReviewBadge: 'بانتظار المراجعة', attachFile: 'إرفاق صورة أو PDF', attachment: 'مرفق',
+  downloadAttachment: 'تنزيل المرفق', growthActivity: 'النمو والنشاط — آخر 14 يوماً',
+  reviewQueue: 'حسابات بانتظار مراجعة المحتوى', approveAccount: 'اعتماد الحساب',
+  rejectAccount: 'رفض الحساب', abuseFlags: 'تنبيهات التلاعب بالتقييمات',
+  confirmFlag: 'تأكيد التلاعب', dismissFlag: 'تجاهل التنبيه',
+  completionRate: 'نسبة إتمام الطلبات', averageRating: 'متوسط التقييم',
+  newUsersWeek: 'مستخدمون جدد (7 أيام)', activeWeek: 'نشطون (7 أيام)',
+  liveUpdates: 'إشعارات فورية مفعّلة',
 };
 
 export type Dict = typeof ar;
@@ -182,6 +194,18 @@ const en: Dict = {
   offerTerms: 'Offer terms (optional)', days: 'days', deliveryIn: 'Delivery in',
   sealedOffersNote: 'Sealed offers: each provider sees only their own offer; the requester sees all, ranked by price, rating and delivery time.',
   awardCriteria: 'Ranked by price, then rating, then delivery time',
+  landingProviders: 'providers', landingSkills: 'skills', landingOpen: 'open requests now',
+  landingCompleted: 'completed exchanges', featuredProviders: 'Featured providers',
+  latestOpenRequests: 'Latest open requests', browseCategories: 'Skill categories',
+  joinNow: 'Join and start trading', pendingReviewBanner: 'Your account is under review: your content is not published until approval. You can prepare your profile meanwhile.',
+  pendingReviewBadge: 'Pending review', attachFile: 'Attach image or PDF', attachment: 'Attachment',
+  downloadAttachment: 'Download attachment', growthActivity: 'Growth & activity — last 14 days',
+  reviewQueue: 'Accounts awaiting content review', approveAccount: 'Approve account',
+  rejectAccount: 'Reject account', abuseFlags: 'Rating-abuse flags',
+  confirmFlag: 'Confirm abuse', dismissFlag: 'Dismiss flag',
+  completionRate: 'Request completion rate', averageRating: 'Average rating',
+  newUsersWeek: 'New users (7 days)', activeWeek: 'Active (7 days)',
+  liveUpdates: 'Live notifications on',
 };
 
 export const dict: Record<Lang, Dict> = { ar, en };

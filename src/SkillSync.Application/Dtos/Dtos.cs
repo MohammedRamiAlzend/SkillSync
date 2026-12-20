@@ -6,7 +6,8 @@ public sealed record AuthResponse(string Token, UserDto User, IReadOnlyList<stri
 public sealed record UserDto(Guid Id, string Username, string Email, string DisplayName, string City, string Bio,
     string AvatarColor, bool IsAdmin, double AverageRating, int RatingsCount, int CompletedCount, DateTime CreatedAtUtc,
     string ProfessionalTitle = "", string Phone = "", string PublicSlug = "", string AccentColor = "#173f35",
-    string CoverImageUrl = "", bool ShowEmail = false, bool ShowPhone = false, bool HasUploadedCv = false);
+    string CoverImageUrl = "", bool ShowEmail = false, bool ShowPhone = false, bool HasUploadedCv = false,
+    string ModerationStatus = "Approved");
 public sealed record UpdateProfileRequest(string DisplayName, string City, string Bio, string AvatarColor);
 public sealed record SkillDto(Guid Id, string NameAr, string NameEn, string Category);
 public sealed record UserSkillDto(Guid Id, Guid SkillId, string NameAr, string NameEn, string Category,
@@ -43,7 +44,7 @@ public sealed record RequestDto(Guid Id, Guid RequesterId, string RequesterName,
     DateTime? CompletedAtUtc, string CompensationType, decimal? BudgetAmount, string? BudgetCurrency,
     decimal? AgreedAmount, string? AgreedCurrency, string AgreedExchangeTerms,
     bool RequesterConfirmed, bool ProviderConfirmed, DateTime? OfferDeadlineUtc = null,
-    bool IsBiddingOpen = true);
+    bool IsBiddingOpen = true, bool IsPendingReview = false);
 public sealed record CreateOfferRequest(string Message, string ExchangeTerms,
     string CompensationType = "Exchange", decimal? PriceAmount = null, string? PriceCurrency = null,
     int DeliveryDays = 7, string Terms = "");
@@ -55,7 +56,9 @@ public sealed record RequestDetailDto(RequestDto Request, IReadOnlyList<OfferDto
 public sealed record CancelRequestRequest(string Reason);
 public sealed record SendMessageRequest(string Body);
 public sealed record MessageDto(Guid Id, Guid RequestId, Guid SenderId, string SenderName, string Body,
-    DateTime CreatedAtUtc, bool IsMine, DateTime? ReadAtUtc);
+    DateTime CreatedAtUtc, bool IsMine, DateTime? ReadAtUtc,
+    string? AttachmentFileName = null, string? AttachmentContentType = null,
+    long? AttachmentSizeBytes = null);
 public sealed record NotificationDto(Guid Id, string Kind, string Title, string Body, Guid? RelatedRequestId,
     DateTime CreatedAtUtc, bool IsRead);
 public sealed record CreateRatingRequest(int Stars, string Comment);
@@ -66,9 +69,30 @@ public sealed record ReportDto(Guid Id, Guid ReporterId, string ReporterName, Gu
     Guid? RelatedRequestId, string Reason, string Status, string AdminNote, DateTime CreatedAtUtc);
 public sealed record ResolveReportRequest(string Status, string AdminNote);
 public sealed record AdminUserDto(Guid Id, string Username, string DisplayName, string City, bool IsAdmin,
-    bool IsSuspended, bool IsHidden, int RequestsCount, int ReportsAgainst, DateTime CreatedAtUtc);
+    bool IsSuspended, bool IsHidden, int RequestsCount, int ReportsAgainst, DateTime CreatedAtUtc,
+    string ModerationStatus = "Approved");
 public sealed record AdminStatsDto(int Users, int Skills, int OpenRequests, int InProgressRequests,
     int CompletedRequests, int Offers, int Messages, int Ratings, int OpenReports, int SystemLogs);
 public sealed record SystemLogDto(Guid Id, DateTime TimestampUtc, string Level, string Category, string Message,
     string? ExceptionType, string? RequestMethod, string? RequestPath, int? StatusCode, Guid? UserId);
 public sealed record CreateSkillRequest(string NameAr, string NameEn, string Category);
+
+/// <summary>Admin growth/activity insights (2026-12-20).</summary>
+public sealed record AdminInsightsDto(
+    IReadOnlyList<DailyActivityDto> Last14Days,
+    int PendingReviewUsers, int OpenAbuseFlags,
+    double CompletionRate, double AverageRating,
+    int NewUsersLast7Days, int NewRequestsLast7Days, int ActiveUsersLast7Days);
+public sealed record DailyActivityDto(string Date, int NewUsers, int NewRequests,
+    int NewOffers, int NewMessages);
+public sealed record AbuseFlagDto(Guid Id, string Kind, Guid UserAId, string UserAName,
+    Guid UserBId, string UserBName, string Detail, string Status, DateTime CreatedAtUtc);
+public sealed record ResolveAbuseFlagRequest(string Status);
+/// <summary>Public landing page data for visitors before registration.</summary>
+public sealed record LandingDto(int ProvidersCount, int SkillsCount, int OpenRequestsCount,
+    int CompletedCount, IReadOnlyList<LandingProviderDto> FeaturedProviders,
+    IReadOnlyList<LandingRequestDto> OpenRequests, IReadOnlyList<string> SkillCategories);
+public sealed record LandingProviderDto(string DisplayName, string City, string ProfessionalTitle,
+    double AverageRating, int RatingsCount, IReadOnlyList<string> OfferedSkills);
+public sealed record LandingRequestDto(string Title, string SkillNameAr, string City,
+    string CompensationType, decimal? BudgetAmount, string? BudgetCurrency);

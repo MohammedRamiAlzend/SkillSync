@@ -15,8 +15,14 @@ public sealed class TrustService(
     IUnitOfWork uow,
     IClock clock,
     Mapping mapping,
-    RequestService requestService)
+    RequestService requestService,
+    IRepository<AbuseFlag>? abuseFlags = null)
 {
+    /// <summary>Mutual five-star ratings per direction within the window that
+    /// trigger an admin review flag (2026-12-20).</summary>
+    public const int ReciprocalThreshold = 2;
+    public const int ReciprocalWindowDays = 30;
+
     public async Task<Result<RatingDto>> RateAsync(
         Guid raterId, Guid requestId, CreateRatingRequest req, CancellationToken ct = default)
     {
@@ -33,12 +39,31 @@ public sealed class TrustService(
         if (await ratings.AnyAsync(r => r.RequestId == requestId && r.RaterId == raterId, ct))
             return Result<RatingDto>.Failure(ErrorCodes.Conflict, "قيّمت هذا الطلب من قبل");
         var rateeId = raterId == request.RequesterId ? request.ProviderId!.Value : request.RequesterId;
+        // Anti-gaming: repeated mutual five-star ratings between the same pair
+        // are held hidden and flagged for admin review instead of published.
+        var since = clock.UtcNow.AddDays(-ReciprocalWindowDays);
+        var mineToThem = ratings.Query().Count(r => r.RaterId == raterId
+            && r.RateeId == rateeId && r.Stars == 5 && r.CreatedAtUtc >= since);
+        var theirsToMe = ratings.Query().Count(r => r.RaterId == rateeId
+            && r.RateeId == raterId && r.Stars == 5 && r.CreatedAtUtc >= since);
+        var suspicious = req.Stars == 5
+            && mineToThem >= ReciprocalThreshold && theirsToMe >= ReciprocalThreshold;
         var rating = new Rating
         {
             RequestId = requestId, RaterId = raterId, RateeId = rateeId,
             Stars = req.Stars, Comment = req.Comment.Trim(), CreatedAtUtc = clock.UtcNow,
+            IsHidden = suspicious,
         };
         await ratings.AddAsync(rating, ct);
+        if (suspicious && abuseFlags is not null)
+            await abuseFlags.AddAsync(new AbuseFlag
+            {
+                Kind = "reciprocal_ratings", UserAId = raterId, UserBId = rateeId,
+                RelatedRatingId = rating.Id,
+                Detail = $"تقييمات خمس نجوم متبادلة متكررة خلال {ReciprocalWindowDays} يوماً "
+                    + $"({mineToThem + 1} مقابل {theirsToMe}) — التقييم الجديد مخفي بانتظار المراجعة",
+                Status = AbuseFlagStatus.Open, CreatedAtUtc = clock.UtcNow,
+            }, ct);
         await requestService.NotifyAsync(rateeId, NotificationKind.Rating,
             "وصلك تقييم جديد", $"{req.Stars} من 5 — {request.Title}", request.Id, ct);
         await uow.SaveChangesAsync(ct);

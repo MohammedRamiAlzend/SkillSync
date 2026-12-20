@@ -23,6 +23,23 @@ public sealed class ProfileService(
             .Select(s => new SkillDto(s.Id, s.NameAr, s.NameEn, s.Category)).ToList();
     }
 
+    /// <summary>Skill suggestions while typing, Arabic-normalized (2026-12-20).</summary>
+    public IReadOnlyList<SkillDto> SuggestSkills(string? query, int take = 8)
+    {
+        var q = ArabicNormalizer.Normalize(query);
+        if (q.Length == 0) return [];
+        return skills.Query().Where(s => s.IsActive).ToList()
+            .Select(s => (Skill: s, Text: string.IsNullOrWhiteSpace(s.SearchText)
+                ? ArabicNormalizer.Normalize($"{s.NameAr} {s.NameEn} {s.Category}")
+                : s.SearchText))
+            .Where(x => ArabicNormalizer.MatchesAllWords(x.Text, query))
+            .OrderByDescending(x => x.Text.StartsWith(q))
+            .ThenBy(x => x.Skill.NameAr.Length)
+            .Take(Math.Clamp(take, 1, 20))
+            .Select(x => new SkillDto(x.Skill.Id, x.Skill.NameAr, x.Skill.NameEn, x.Skill.Category))
+            .ToList();
+    }
+
     public async Task<Result<PublicProfileDto>> GetProfileAsync(Guid viewerId, Guid userId, CancellationToken ct = default)
     {
         var user = await users.GetByIdAsync(userId, ct);
@@ -72,6 +89,8 @@ public sealed class ProfileService(
         user.DisplayName = req.DisplayName.Trim();
         user.City = req.City.Trim();
         user.Bio = req.Bio.Trim();
+        user.SearchText = ArabicNormalizer.Normalize(
+            $"{user.DisplayName} {user.City} {user.ProfessionalTitle} {user.Bio} {user.Username}");
         if (!string.IsNullOrWhiteSpace(req.AvatarColor)) user.AvatarColor = req.AvatarColor.Trim();
         await uow.SaveChangesAsync(ct);
         return Result<UserDto>.Success(await mapping.ToUserDtoAsync(user, ct, user.Id));

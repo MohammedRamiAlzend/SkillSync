@@ -16,7 +16,9 @@ public sealed class AdminService(
     IRepository<Report> reports,
     IRepository<SystemLog> systemLogs,
     IUnitOfWork uow,
-    TrustService trust)
+    TrustService trust,
+    IRepository<AbuseFlag>? abuseFlags = null,
+    IClock? clock = null)
 {
     public async Task<IReadOnlyList<ReportDto>> ListReportsAsync(string? status, CancellationToken ct = default)
     {
@@ -51,7 +53,7 @@ public sealed class AdminService(
             u.IsAdmin, u.IsSuspended, u.IsHidden,
             requests.Query().Count(r => r.RequesterId == u.Id || r.ProviderId == u.Id),
             reports.Query().Count(r => r.ReportedUserId == u.Id),
-            u.CreatedAtUtc)).ToList();
+            u.CreatedAtUtc, u.ModerationStatus.ToString())).ToList();
     }
 
     public async Task<Result> SetSuspendedAsync(Guid userId, bool suspended, CancellationToken ct = default)
@@ -105,6 +107,8 @@ public sealed class AdminService(
             NameAr = req.NameAr.Trim(), NameEn = req.NameEn.Trim(),
             Category = string.IsNullOrWhiteSpace(req.Category) ? "عام" : req.Category.Trim(),
         };
+        skill.SearchText = ArabicNormalizer.Normalize(
+            $"{skill.NameAr} {skill.NameEn} {skill.Category}");
         await skills.AddAsync(skill, ct);
         await uow.SaveChangesAsync(ct);
         return Result<SkillDto>.Success(new SkillDto(skill.Id, skill.NameAr, skill.NameEn, skill.Category));
@@ -127,5 +131,100 @@ public sealed class AdminService(
         return list.Take(Math.Clamp(take, 1, 500)).Select(l => new SystemLogDto(
             l.Id, l.TimestampUtc, l.Level, l.Category, l.Message, l.ExceptionType,
             l.RequestMethod, l.RequestPath, l.StatusCode, l.UserId)).ToList();
+    }
+
+    // ---------- Growth/activity insights + content review (2026-12-20) ----------
+
+    public AdminInsightsDto Insights()
+    {
+        var now = clock?.UtcNow ?? DateTime.UtcNow;
+        var days = new List<DailyActivityDto>();
+        for (var i = 13; i >= 0; i--)
+        {
+            var day = now.Date.AddDays(-i);
+            var next = day.AddDays(1);
+            days.Add(new DailyActivityDto(day.ToString("yyyy-MM-dd"),
+                users.Query().Count(u => u.CreatedAtUtc >= day && u.CreatedAtUtc < next),
+                requests.Query().Count(r => r.CreatedAtUtc >= day && r.CreatedAtUtc < next),
+                offers.Query().Count(o => o.CreatedAtUtc >= day && o.CreatedAtUtc < next),
+                messages.Query().Count(m => m.CreatedAtUtc >= day && m.CreatedAtUtc < next)));
+        }
+        var closed = requests.Query().Count(r =>
+            r.Status == RequestStatus.Completed || r.Status == RequestStatus.Cancelled);
+        var completed = requests.Query().Count(r => r.Status == RequestStatus.Completed);
+        var visibleRatings = ratings.Query().Where(r => !r.IsHidden).ToList();
+        var weekAgo = now.AddDays(-7);
+        return new AdminInsightsDto(days,
+            users.Query().Count(u => u.ModerationStatus == ModerationStatus.PendingReview),
+            abuseFlags?.Query().Count(f => f.Status == AbuseFlagStatus.Open) ?? 0,
+            closed == 0 ? 0 : Math.Round(100.0 * completed / closed, 1),
+            visibleRatings.Count == 0 ? 0 : Math.Round(visibleRatings.Average(r => r.Stars), 2),
+            users.Query().Count(u => u.CreatedAtUtc >= weekAgo),
+            requests.Query().Count(r => r.CreatedAtUtc >= weekAgo),
+            users.Query().Count(u => u.LastLoginAtUtc >= weekAgo));
+    }
+
+    /// <summary>Accounts waiting for content review, oldest first.</summary>
+    public IReadOnlyList<AdminUserDto> ReviewQueue()
+        => users.Query()
+            .Where(u => u.ModerationStatus == ModerationStatus.PendingReview)
+            .OrderBy(u => u.CreatedAtUtc).ToList()
+            .Select(u => new AdminUserDto(u.Id, u.Username, u.DisplayName, u.City,
+                u.IsAdmin, u.IsSuspended, u.IsHidden,
+                requests.Query().Count(r => r.RequesterId == u.Id),
+                reports.Query().Count(r => r.ReportedUserId == u.Id),
+                u.CreatedAtUtc, u.ModerationStatus.ToString())).ToList();
+
+    /// <summary>Approve publishes the account and its waiting requests;
+    /// reject hides the account (content never published).</summary>
+    public async Task<Result> ReviewUserAsync(Guid userId, bool approve, CancellationToken ct = default)
+    {
+        var user = await users.GetByIdAsync(userId, ct);
+        if (user is null) return Result.Failure(ErrorCodes.NotFound, "المستخدم غير موجود");
+        if (user.IsAdmin) return Result.Failure(ErrorCodes.Forbidden, "حساب المدير لا يخضع للمراجعة");
+        user.ModerationStatus = approve ? ModerationStatus.Approved : ModerationStatus.Rejected;
+        if (approve)
+        {
+            foreach (var r in requests.Query()
+                         .Where(r => r.RequesterId == userId && r.IsPendingReview).ToList())
+                r.IsPendingReview = false;
+        }
+        else user.IsHidden = true;
+        await uow.SaveChangesAsync(ct);
+        return Result.Success();
+    }
+
+    public async Task<IReadOnlyList<AbuseFlagDto>> ListAbuseFlagsAsync(CancellationToken ct = default)
+    {
+        if (abuseFlags is null) return [];
+        var list = abuseFlags.Query().OrderByDescending(f => f.CreatedAtUtc).Take(100).ToList();
+        var dtos = new List<AbuseFlagDto>();
+        foreach (var f in list)
+            dtos.Add(new AbuseFlagDto(f.Id, f.Kind, f.UserAId,
+                (await users.GetByIdAsync(f.UserAId, ct))?.DisplayName ?? "—",
+                f.UserBId, (await users.GetByIdAsync(f.UserBId, ct))?.DisplayName ?? "—",
+                f.Detail, f.Status.ToString(), f.CreatedAtUtc));
+        return dtos;
+    }
+
+    /// <summary>Dismissing a flag republishes the held rating; confirming keeps
+    /// it hidden. Either way the flag leaves the open queue.</summary>
+    public async Task<Result> ResolveAbuseFlagAsync(Guid flagId, string status, CancellationToken ct = default)
+    {
+        if (abuseFlags is null)
+            return Result.Failure(ErrorCodes.NotFound, "التنبيه غير موجود");
+        var flag = await abuseFlags.GetByIdAsync(flagId, ct);
+        if (flag is null) return Result.Failure(ErrorCodes.NotFound, "التنبيه غير موجود");
+        if (!Enum.TryParse<AbuseFlagStatus>(status, true, out var parsed)
+            || parsed == AbuseFlagStatus.Open)
+            return Result.Failure(ErrorCodes.Validation, "الحالة يجب أن تكون Dismissed أو Confirmed");
+        flag.Status = parsed;
+        if (parsed == AbuseFlagStatus.Dismissed && flag.RelatedRatingId is not null)
+        {
+            var rating = await ratings.GetByIdAsync(flag.RelatedRatingId.Value, ct);
+            if (rating is not null) rating.IsHidden = false;
+        }
+        await uow.SaveChangesAsync(ct);
+        return Result.Success();
     }
 }

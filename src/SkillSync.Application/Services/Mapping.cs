@@ -25,7 +25,7 @@ public sealed class Mapping(
             u.ProfessionalTitle, isSelf || u.ShowPhone ? u.Phone : "",
             string.IsNullOrWhiteSpace(u.PublicSlug) ? u.Username : u.PublicSlug,
             u.AccentColor, u.CoverImageUrl, u.ShowEmail, u.ShowPhone,
-            u.CvData is { Length: > 0 });
+            u.CvData is { Length: > 0 }, u.ModerationStatus.ToString());
     }
 
     public async Task<string> NameOfAsync(Guid userId, CancellationToken ct = default)

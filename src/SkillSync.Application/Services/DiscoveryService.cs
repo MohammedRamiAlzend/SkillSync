@@ -24,12 +24,14 @@ public sealed class DiscoveryService(
         var blockedIds = blocks.Query().Where(b => b.BlockerId == viewerId)
             .Select(b => b.BlockedId).ToHashSet();
         var candidates = users.Query()
-            .Where(u => u.Id != viewerId && !u.IsHidden && !u.IsSuspended && !u.IsAdmin)
+            .Where(u => u.Id != viewerId && !u.IsHidden && !u.IsSuspended && !u.IsAdmin
+                && u.ModerationStatus == ModerationStatus.Approved)
             .ToList()
             .Where(u => !blockedIds.Contains(u.Id));
 
         if (!string.IsNullOrWhiteSpace(city))
-            candidates = candidates.Where(u => u.City.Contains(city.Trim(), StringComparison.OrdinalIgnoreCase));
+            candidates = candidates.Where(u => ArabicNormalizer.MatchesAllWords(
+                ArabicNormalizer.Normalize(u.City), city));
         if (skillId is not null)
         {
             var withSkill = userSkills.Query()
@@ -39,18 +41,21 @@ public sealed class DiscoveryService(
         }
         if (!string.IsNullOrWhiteSpace(query))
         {
-            var q = query.Trim();
+            // Arabic-normalized text search over skills and profiles (2026-12-20).
             var matchingSkillIds = skills.Query().ToList()
-                .Where(s => s.NameAr.Contains(q, StringComparison.OrdinalIgnoreCase)
-                    || s.NameEn.Contains(q, StringComparison.OrdinalIgnoreCase)
-                    || s.Category.Contains(q, StringComparison.OrdinalIgnoreCase))
+                .Where(s => ArabicNormalizer.MatchesAllWords(
+                    string.IsNullOrWhiteSpace(s.SearchText)
+                        ? ArabicNormalizer.Normalize($"{s.NameAr} {s.NameEn} {s.Category}")
+                        : s.SearchText, query))
                 .Select(s => s.Id).ToHashSet();
             var skillUserIds = userSkills.Query()
                 .Where(us => us.Direction == SkillDirection.Offered && matchingSkillIds.Contains(us.SkillId))
                 .Select(us => us.UserId).ToHashSet();
             candidates = candidates.Where(u =>
-                u.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase)
-                || u.Bio.Contains(q, StringComparison.OrdinalIgnoreCase)
+                ArabicNormalizer.MatchesAllWords(
+                    string.IsNullOrWhiteSpace(u.SearchText)
+                        ? ArabicNormalizer.Normalize($"{u.DisplayName} {u.City} {u.ProfessionalTitle} {u.Bio}")
+                        : u.SearchText, query)
                 || skillUserIds.Contains(u.Id));
         }
 
@@ -79,7 +84,8 @@ public sealed class DiscoveryService(
         var blockedIds = blocks.Query().Where(b => b.BlockerId == viewerId)
             .Select(b => b.BlockedId).ToHashSet();
         var others = users.Query()
-            .Where(u => u.Id != viewerId && !u.IsHidden && !u.IsSuspended && !u.IsAdmin)
+            .Where(u => u.Id != viewerId && !u.IsHidden && !u.IsSuspended && !u.IsAdmin
+                && u.ModerationStatus == ModerationStatus.Approved)
             .ToList().Where(u => !blockedIds.Contains(u.Id));
 
         var cards = new List<DiscoveryCardDto>();

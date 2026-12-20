@@ -51,8 +51,9 @@ discussion record; changes to a decision update this file in the same commit.
    Infrastructure / Api) + React responsive (Arabic RTL / English),
    SYSTEM_LOGS database error logging, named-action permissions in JWT `act`
    claims, Result pattern, tests, CI, rich demo data, real screenshots.
-9. **Not now** — In-platform e-payment, contracts/financial escrow, a separate mobile
-   app, AI matching. Matching is rule-based and explainable.
+9. **Not now** — In-platform e-payment, contracts/financial escrow, AI matching.
+   Matching is rule-based and explainable. (A mobile app arrived 2026-12-20
+   via Capacitor from the same web code — see the completion batch below.)
 
 ## Security decisions
 
@@ -85,3 +86,42 @@ offer carries a delivery time in days and optional terms. Publishing an
 open request notifies providers who offer that skill; the requester is
 notified of every offer; on award, losing providers are notified that
 another offer was chosen.
+
+## Completion batch (settled by Rami, 2026-12-20)
+
+Rami deferred **phone OTP verification and real deployment** («اجل ال otp
+والنشر الفعلي وكمل بالباقي») and the **revenue model waits for payment
+licensing**. Everything else from the gap list was built:
+
+- **Anti-gaming** — repeated mutual five-star ratings between the same pair
+  (2+ each direction within 30 days) are held hidden and flagged for admin
+  review; dismissing the flag republishes the rating. Rate limits: 10
+  requests/day, 30 offers/day, 100 messages/hour, rejected with a clear
+  Arabic reason and the stable `rate_limited` code (HTTP 429).
+- **Arabic search** — normalization (diacritics/tatweel stripped, إ/أ/آ→ا,
+  ة→ه, ى→ي, ؤ→و, ئ→ي) stored in indexed `SearchText` columns on users and
+  skills; every query word must match; skill suggestions while typing
+  (`GET /api/skills/suggest`).
+- **Richer messaging** — image/PDF attachments (magic-byte check, 5 MB,
+  parties-only download) and live SignalR notifications
+  (`/hubs/notifications`, JWT via access_token on the hub path); stored
+  notifications remain the source of truth.
+- **External alerts** — e-mail on new offer/message behind
+  `IExternalEmailNotifier`: explicit `Unconfigured` (reports not-sent) by
+  default, `DevSimulation` refused outside Development, no real keys in the
+  repo. A real provider is wired from configuration at deployment.
+- **Public landing** — `GET /api/public/landing` (no auth): real counts,
+  featured approved providers, latest open requests, skill categories; no
+  contact details or internal ids.
+- **Deeper admin** — growth/activity insights (14-day series, completion
+  rate, average rating, weekly actives), a content-review queue, and
+  rating-abuse flags.
+- **New-account content review** — registration starts `PendingReview`:
+  profile excluded from discovery/matches, requests created unpublished
+  (`IsPendingReview`, no tender notifications), offers blocked with a clear
+  reason. Admin approval publishes the account and its waiting requests;
+  rejection hides the account.
+- **Mobile** — Capacitor Android/iOS from the same React code
+  (`app.skillsync.mobile`), pine/brass icons and splash, status-bar wiring;
+  runbook in `web/MOBILE-README.md`. Native compilation, release signing,
+  store listing and push notifications remain open gates.

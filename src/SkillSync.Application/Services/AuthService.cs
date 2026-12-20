@@ -40,6 +40,10 @@ public sealed partial class AuthService(
             DisplayName = req.DisplayName.Trim(),
             City = req.City.Trim(),
             PublicSlug = username,
+            // New accounts' content is reviewed before publishing (2026-12-20).
+            ModerationStatus = ModerationStatus.PendingReview,
+            SearchText = ArabicNormalizer.Normalize(
+                $"{req.DisplayName} {req.City} {username}"),
             CreatedAtUtc = clock.UtcNow,
         };
         await users.AddAsync(user, ct);

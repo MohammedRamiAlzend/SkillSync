@@ -64,3 +64,26 @@ public interface ICvGenerator
     byte[] GeneratePdf(CvData data);
     byte[] GenerateDocx(CvData data);
 }
+
+/// <summary>Pushes a notification to the user's live SignalR connection.
+/// Implemented in the Api layer over the hub; no-op when nobody is connected.</summary>
+public interface IRealtimeNotifier
+{
+    Task NotifyUserAsync(Guid userId, string kind, string title, string body,
+        Guid? relatedRequestId, CancellationToken ct = default);
+}
+
+/// <summary>
+/// External e-mail alerts (new offer, new message). Provider abstraction
+/// settled 2026-12-20: an explicit Unconfigured implementation that reports
+/// "not sent" loudly, and a DevSimulation implementation refused outside
+/// Development. No real keys in the repository; a real provider is wired
+/// from configuration when deployment happens (deferred by Rami).
+/// Returns true only when the message was actually handed to a provider.
+/// </summary>
+public interface IExternalEmailNotifier
+{
+    string ProviderName { get; }
+    Task<bool> SendAsync(string toEmail, string subject, string body,
+        CancellationToken ct = default);
+}

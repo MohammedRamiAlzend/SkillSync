@@ -24,7 +24,9 @@ matching, requests, offers, messaging, ratings and moderation.
   ATS-friendly CV from profile data (PDF + editable Word), accepts an
   uploaded PDF CV, and gives every profile a short public link (`/p/<slug>`).
   Phone and email stay private unless the owner enables showing them.
-- **Discovery** — search and filter by skill, city and rating.
+- **Discovery** — search and filter by skill, city and rating, with
+  Arabic-normalized text search (diacritics, ة/ه, إ/ا variants all match)
+  and skill suggestions while typing.
 - **Suggested matching** — people who offer what you want *and* want what
   you offer rank first: the two-way exchange is the heart of SkillSync.
 
@@ -44,11 +46,24 @@ matching, requests, offers, messaging, ratings and moderation.
   request, and completion needs both parties to confirm receipt. Payment
   itself is outside the platform, at the parties' responsibility.
 - **Messaging after acceptance** — the thread unlocks only once an offer is
-  accepted, plus in-platform notifications.
-- **Trust** — ratings only after completion (once per direction), reports,
-  blocks, admin hide/suspend, Arabic/English profanity filtering.
-- **Admin moderation** — statistics, reports, user moderation, skill
-  catalog, and the SYSTEM_LOGS error log.
+  accepted, with image/PDF attachments (magic-byte type check, 5 MB),
+  live SignalR notifications, and external e-mail alerts behind a provider
+  abstraction (Unconfigured by default, DevSimulation in Development).
+- **Trust & anti-gaming** — ratings only after completion (once per
+  direction); repeated mutual five-star ratings between the same pair are
+  held hidden and flagged for admin review. Rate limits on requests,
+  offers and messages reject with a clear reason. Reports, blocks, admin
+  hide/suspend, Arabic/English profanity filtering.
+- **New-account review** — a new account's content (profile, requests) is
+  not published until an admin approves it; approving publishes its
+  waiting requests.
+- **Public landing page** — visitors see real platform counts, featured
+  providers and the latest open requests before registering.
+- **Admin moderation** — growth/activity insights (14-day chart, completion
+  rate), content-review queue, rating-abuse flags, reports, user
+  moderation, skill catalog, and the SYSTEM_LOGS error log.
+- **Mobile app** — Android/iOS via Capacitor from the same web code, with
+  platform icons and splash (see [web/MOBILE-README.md](web/MOBILE-README.md)).
 - **Arabic RTL / English** responsive UI for mobile, tablet and laptop.
 
 ![Open requests](screenshots/04-open-requests.png)
@@ -122,6 +137,7 @@ trial credentials — never use them in production.
 | `Database:AutoMigrate` | `false` (`true` in Development) | Creates schema on startup |
 | `Seed:DemoDataEnabled` | `false` (`true` in Development) | Idempotent demo seed |
 | `Cors:AllowedOrigins` | localhost:5173/3000 | |
+| `Email:Provider` | `Unconfigured` | `DevSimulation` in Development only; real provider at deployment |
 
 ## Tests
 
@@ -129,16 +145,17 @@ trial credentials — never use them in production.
 dotnet test tests/SkillSync.Tests
 ```
 
-14 tests cover the seeder, auth, permissions, discovery filters, two-way
+32 tests cover the seeder, auth, permissions, discovery filters, two-way
 matching, the full request → offer → accept → message → complete → rate
 flow, blocks, profanity filtering, moderation and the state machine.
 CI (GitHub Actions) builds and tests backend + frontend on every push/PR.
 
 ## Not in launch scope
 
-In-platform e-payment, contracts/financial escrow, a separate mobile app, AI matching
-(matching is rule-based and explainable). See
-[docs/decisions.md](docs/decisions.md).
+In-platform e-payment, contracts/financial escrow, AI matching (matching is
+rule-based and explainable). **Phone OTP verification and real deployment
+are deferred by Rami's decision (2026-12-20)**; a revenue model waits for
+payment licensing. See [docs/decisions.md](docs/decisions.md).
 
 ## Screenshots
 
