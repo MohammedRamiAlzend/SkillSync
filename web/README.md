@@ -15,6 +15,12 @@ no emoji icons (inline SVG only), loading skeletons and teaching empty
 states on every data surface, focus-visible brass outlines, reduced-motion
 respected.
 
+Provider profiles are customizable (2026-12-20): section order/show-hide,
+platform-palette accent, cover image and professional title, edited beside
+a live preview rendered by the same component customers see. Works pin
+(top 3), reorder and link to skills; experience entries, ATS CV generation
+(PDF/Word), PDF CV upload and the short public link live in the same editor.
+
 ## Files
 
 - `index.html`
