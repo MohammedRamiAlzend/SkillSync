@@ -6,6 +6,7 @@ using SkillSync.Application.Permissions;
 using SkillSync.Application.Services;
 using SkillSync.Domain.Entities;
 using SkillSync.Infrastructure.Documents;
+using SkillSync.Infrastructure.Auth;
 using SkillSync.Infrastructure.Email;
 using SkillSync.Infrastructure.Persistence;
 using SkillSync.Infrastructure.Security;
@@ -26,6 +27,7 @@ public sealed class SkillSyncTests : IDisposable
     private readonly AdminService _admin;
     private readonly PortfolioService _portfolio;
     private readonly LandingService _landing;
+    private readonly ExternalAuthService _external;
     private readonly DevSimulationEmailNotifier _email = new();
 
     public SkillSyncTests()
@@ -62,6 +64,10 @@ public sealed class SkillSyncTests : IDisposable
             Repo<SystemLog>(), uow, _trust, Repo<AbuseFlag>(), clock);
         _landing = new LandingService(Repo<User>(), Repo<Skill>(), Repo<UserSkill>(),
             Repo<ServiceRequest>(), Repo<Rating>());
+        _external = new ExternalAuthService(Repo<User>(), Repo<ExternalLogin>(), uow,
+            hasher, jwt, clock, mapping,
+            [new GoogleOAuthProvider(null, null, devSimulation: true),
+             new GitHubOAuthProvider(null, null, devSimulation: false)]);
         new DemoSeeder(_db, hasher).SeedAsync().GetAwaiter().GetResult();
     }
 
@@ -865,5 +871,70 @@ public sealed class SkillSyncTests : IDisposable
         Assert.NotEmpty(landing.FeaturedProviders);
         Assert.NotEmpty(landing.OpenRequests);
         Assert.DoesNotContain(landing.OpenRequests, r => r.Title.Contains("كورنيش"));
+    }
+
+    [Fact]
+    public async Task ExternalSignIn_NewAccount_PendingReview_AndSecondLoginSameUser()
+    {
+        var first = await _external.ResolveAsync("google", new ExternalIdentity(
+            "g-100", "oauth.new@example.com", true, "مستخدم غوغل", "oauth.new"));
+        Assert.True(first.IsSuccess, first.ErrorMessage);
+        Assert.Equal("PendingReview", first.Value!.User.ModerationStatus);
+        Assert.Contains(_admin.ReviewQueue(), u => u.Id == first.Value.User.Id);
+
+        var second = await _external.ResolveAsync("google", new ExternalIdentity(
+            "g-100", "oauth.new@example.com", true, "مستخدم غوغل", "oauth.new"));
+        Assert.True(second.IsSuccess, second.ErrorMessage);
+        Assert.Equal(first.Value.User.Id, second.Value!.User.Id);
+        Assert.Equal(1, await _db.Users.CountAsync(u => u.Email == "oauth.new@example.com"));
+        Assert.Equal(1, await _db.ExternalLogins.CountAsync());
+    }
+
+    [Fact]
+    public async Task ExternalSignIn_VerifiedEmailMatchingExisting_LinksWithoutDuplicate()
+    {
+        var layla = await Login("layla.design");
+        var before = await _db.Users.CountAsync();
+        var linked = await _external.ResolveAsync("github", new ExternalIdentity(
+            "gh-200", layla.User.Email, true, "Layla", "layla-gh"));
+        Assert.True(linked.IsSuccess, linked.ErrorMessage);
+        Assert.Equal(layla.User.Id, linked.Value!.User.Id);
+        Assert.Equal(before, await _db.Users.CountAsync());
+        Assert.Equal(1, await _db.ExternalLogins.CountAsync(
+            l => l.Provider == "github" && l.UserId == layla.User.Id));
+        // Normal password login still works after linking.
+        Assert.True((await _auth.LoginAsync(
+            new LoginRequest("layla.design", DemoSeeder.DemoPassword))).IsSuccess);
+    }
+
+    [Fact]
+    public async Task ExternalSignIn_UnverifiedEmail_Rejected_AndUnconfiguredProviderHidden()
+    {
+        var unverified = await _external.ResolveAsync("google", new ExternalIdentity(
+            "g-300", "layla@example.com", false, "محتال", "impostor"));
+        Assert.False(unverified.IsSuccess);
+
+        var providers = _external.Providers();
+        Assert.Contains(providers, p => p.Provider == "google" && p.Configured);
+        Assert.Contains(providers, p => p.Provider == "github" && !p.Configured);
+        var unconfigured = await _external.SignInAsync("github", "any-code", "http://x/cb");
+        Assert.False(unconfigured.IsSuccess);
+    }
+
+    [Fact]
+    public async Task ExternalSignIn_SimulatedFlow_AndSuspendedRejected()
+    {
+        var simulated = await _external.SignInAsync(
+            "google", "dev:sim.user@example.com", "http://localhost/callback");
+        Assert.True(simulated.IsSuccess, simulated.ErrorMessage);
+        Assert.Equal("PendingReview", simulated.Value!.User.ModerationStatus);
+
+        var user = await _db.Users.FirstAsync(u => u.Email == "sim.user@example.com");
+        user.IsSuspended = true;
+        await _db.SaveChangesAsync();
+        var suspended = await _external.ResolveAsync("google", new ExternalIdentity(
+            "dev-google-sim.user@example.com", "sim.user@example.com", true, null, null));
+        Assert.False(suspended.IsSuccess);
+        Assert.Equal("account_suspended", suspended.ErrorCode);
     }
 }

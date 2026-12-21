@@ -11,6 +11,7 @@ public static class DependencyInjection
         services.AddScoped<IClock, SystemClock>();
         services.AddScoped<Mapping>();
         services.AddScoped<AuthService>();
+        services.AddScoped<ExternalAuthService>();
         services.AddScoped<ProfileService>();
         services.AddScoped<PortfolioService>();
         services.AddScoped<DiscoveryService>();

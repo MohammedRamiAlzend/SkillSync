@@ -509,3 +509,23 @@ h1, h2, h3 { font-family: var(--font-display); color: var(--pine-deep); line-hei
 .landing-head + .grid .person-head small { display: block; line-height: 1.5; }
 .landing-head + .grid .rating-chip { white-space: nowrap; flex-shrink: 0; }
 .bubble.mine .link-btn { color: #f0d9a0; text-decoration: underline; }
+
+/* ---------- external sign-in (Google/GitHub, 2026-12-21) ---------- */
+.oauth-row { display: grid; gap: 10px; }
+.oauth-btn {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  background: var(--surface); border: 1px solid var(--line); color: var(--pine-deep);
+  border-radius: var(--radius-m); padding: 10px 16px; min-height: 48px;
+  font-weight: 700; font-size: 1rem; cursor: pointer;
+  box-shadow: inset 0 -2px 0 var(--brass-tint, rgba(169, 122, 36, .18));
+}
+.oauth-btn:hover { border-color: var(--brass); background: var(--paper); }
+.oauth-btn:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+.oauth-btn svg { flex: none; }
+.auth-divider {
+  display: flex; align-items: center; gap: 12px; color: var(--muted);
+  font-size: .88rem; margin: 2px 0;
+}
+.auth-divider::before, .auth-divider::after {
+  content: ""; flex: 1; border-top: 1px solid var(--line);
+}

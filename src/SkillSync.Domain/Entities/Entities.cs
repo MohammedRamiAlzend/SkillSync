@@ -55,6 +55,18 @@ public sealed class User : Entity
     public DateTime? LastLoginAtUtc { get; set; }
 }
 
+/// <summary>Linked external sign-in (Google/GitHub OAuth, 2026-12-21).
+/// One row per provider identity; a user may link both providers.</summary>
+public sealed class ExternalLogin : Entity
+{
+    public Guid UserId { get; set; }
+    /// <summary>"google" or "github".</summary>
+    public string Provider { get; set; } = "";
+    /// <summary>The provider's stable user id (Google sub / GitHub id).</summary>
+    public string ProviderUserId { get; set; } = "";
+    public string Email { get; set; } = "";
+}
+
 public sealed class Skill : Entity
 {
     public string NameAr { get; set; } = "";

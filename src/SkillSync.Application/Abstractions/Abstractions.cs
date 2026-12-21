@@ -87,3 +87,26 @@ public interface IExternalEmailNotifier
     Task<bool> SendAsync(string toEmail, string subject, string body,
         CancellationToken ct = default);
 }
+
+/// <summary>Identity returned by an external OAuth provider after the code
+/// exchange. Email is trusted for account linking only when verified.</summary>
+public sealed record ExternalIdentity(
+    string ProviderUserId, string? Email, bool EmailVerified,
+    string? DisplayName, string? UsernameHint);
+
+/// <summary>
+/// External sign-in provider (Google/GitHub OAuth, settled 2026-12-21).
+/// Client id/secret come from configuration/environment only. When they are
+/// absent the provider is explicitly Unconfigured (IsConfigured = false) and
+/// the UI hides its button. A Development-only simulation may stand in for
+/// local testing and is refused outside Development at startup.
+/// </summary>
+public interface IExternalAuthProvider
+{
+    /// <summary>"google" or "github".</summary>
+    string Name { get; }
+    bool IsConfigured { get; }
+    string BuildAuthorizeUrl(string state, string redirectUri);
+    Task<ExternalIdentity?> ExchangeCodeAsync(
+        string code, string redirectUri, CancellationToken ct = default);
+}

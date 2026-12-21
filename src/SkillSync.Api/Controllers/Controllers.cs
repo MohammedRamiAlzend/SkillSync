@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Mvc;
 using SkillSync.Api.Middleware;
 using SkillSync.Application.Dtos;
@@ -8,7 +10,9 @@ namespace SkillSync.Api.Controllers;
 
 [ApiController]
 [Route("api/auth")]
-public sealed class AuthController(AuthService auth) : ApiControllerBase
+public sealed class AuthController(
+    AuthService auth, ExternalAuthService external, IConfiguration config)
+    : ApiControllerBase
 {
     [HttpPost("register")]
     public async Task<IActionResult> Register(RegisterRequest req, CancellationToken ct)
@@ -17,6 +21,74 @@ public sealed class AuthController(AuthService auth) : ApiControllerBase
     [HttpPost("login")]
     public async Task<IActionResult> Login(LoginRequest req, CancellationToken ct)
         => FromResult(await auth.LoginAsync(req, ct));
+
+    /// <summary>Which external providers are configured (button visibility).</summary>
+    [HttpGet("external/providers")]
+    public IActionResult ExternalProviders() => Ok(
+        external.Providers().Select(p => new { provider = p.Provider, configured = p.Configured }));
+
+    /// <summary>Starts Google/GitHub sign-in: redirects to the provider.</summary>
+    [HttpGet("external/{provider}/start")]
+    public IActionResult ExternalStart(string provider)
+    {
+        var found = external.FindProvider(provider);
+        if (found is null || !found.IsConfigured)
+            return Redirect($"{FrontendBase()}/#authError="
+                + Uri.EscapeDataString("الدخول بهذه الجهة غير مفعّل حالياً"));
+        return Redirect(found.BuildAuthorizeUrl(CreateState(), CallbackUri(provider)));
+    }
+
+    /// <summary>OAuth callback: resolves/links/creates the account, then
+    /// returns to the web app with the session in the URL fragment.</summary>
+    [HttpGet("external/{provider}/callback")]
+    public async Task<IActionResult> ExternalCallback(
+        string provider, [FromQuery] string? code, [FromQuery] string? state,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(code) || !ValidateState(state))
+            return Redirect($"{FrontendBase()}/#authError="
+                + Uri.EscapeDataString("تعذّر إتمام الدخول، حاول مرة أخرى"));
+        var result = await external.SignInAsync(provider, code, CallbackUri(provider), ct);
+        if (!result.IsSuccess)
+            return Redirect($"{FrontendBase()}/#authError="
+                + Uri.EscapeDataString(result.ErrorMessage ?? "تعذّر إتمام الدخول"));
+        var actions = Uri.EscapeDataString(
+            System.Text.Json.JsonSerializer.Serialize(result.Value!.Actions));
+        return Redirect($"{FrontendBase()}/#auth={result.Value.Token}&actions={actions}");
+    }
+
+    private string FrontendBase() =>
+        (config["OAuth:FrontendBaseUrl"] ?? "http://localhost:5173").TrimEnd('/');
+
+    private string CallbackUri(string provider) =>
+        $"{Request.Scheme}://{Request.Host}/api/auth/external/{provider.ToLowerInvariant()}/callback";
+
+    // Stateless CSRF state: nonce + expiry, HMAC-signed with the JWT key.
+    private string CreateState()
+    {
+        var payload = $"{Guid.NewGuid():N}.{DateTimeOffset.UtcNow.AddMinutes(10).ToUnixTimeSeconds()}";
+        return $"{payload}.{Sign(payload)}";
+    }
+
+    private bool ValidateState(string? state)
+    {
+        if (string.IsNullOrWhiteSpace(state)) return false;
+        var parts = state.Split('.');
+        if (parts.Length != 3) return false;
+        var payload = $"{parts[0]}.{parts[1]}";
+        if (!CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(Sign(payload)), Encoding.UTF8.GetBytes(parts[2])))
+            return false;
+        return long.TryParse(parts[1], out var expiry)
+               && DateTimeOffset.UtcNow.ToUnixTimeSeconds() <= expiry;
+    }
+
+    private string Sign(string payload)
+    {
+        var key = Encoding.UTF8.GetBytes(config["Jwt:Key"] ?? "");
+        return Convert.ToHexString(
+            HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
+    }
 
     [HttpGet("me")]
     [RequireAction(Actions.ProfileViewOwn)]

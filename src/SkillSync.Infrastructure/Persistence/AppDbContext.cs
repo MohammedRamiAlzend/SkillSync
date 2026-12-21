@@ -20,6 +20,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<SystemLog> SystemLogs => Set<SystemLog>();
     public DbSet<MessageAttachment> MessageAttachments => Set<MessageAttachment>();
     public DbSet<AbuseFlag> AbuseFlags => Set<AbuseFlag>();
+    public DbSet<ExternalLogin> ExternalLogins => Set<ExternalLogin>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -120,6 +121,14 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasIndex(f => new { f.UserAId, f.UserBId });
             e.Property(f => f.Kind).HasMaxLength(60);
             e.Property(f => f.Detail).HasMaxLength(1000);
+        });
+        modelBuilder.Entity<ExternalLogin>(e =>
+        {
+            e.HasIndex(l => new { l.Provider, l.ProviderUserId }).IsUnique();
+            e.HasIndex(l => l.UserId);
+            e.Property(l => l.Provider).HasMaxLength(30);
+            e.Property(l => l.ProviderUserId).HasMaxLength(200);
+            e.Property(l => l.Email).HasMaxLength(200);
         });
         modelBuilder.Entity<SystemLog>(e =>
         {

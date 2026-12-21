@@ -140,6 +140,10 @@ trial credentials — never use them in production.
 | `Seed:DemoDataEnabled` | `false` (`true` in Development) | Idempotent demo seed |
 | `Cors:AllowedOrigins` | localhost:5173/3000 | |
 | `Email:Provider` | `Unconfigured` | `DevSimulation` in Development only; real provider at deployment |
+| `OAuth:Google:ClientId` / `:ClientSecret` | — | Google sign-in; set via environment `OAuth__Google__ClientId` etc. Absent = button hidden |
+| `OAuth:GitHub:ClientId` / `:ClientSecret` | — | GitHub sign-in; same pattern |
+| `OAuth:FrontendBaseUrl` | `http://localhost:5173` | Where the OAuth callback returns the browser |
+| `OAuth:DevSimulation` | `false` (`true` in Development) | Simulates both providers locally; refused outside Development |
 
 ## Tests
 
@@ -147,10 +151,35 @@ trial credentials — never use them in production.
 dotnet test tests/SkillSync.Tests
 ```
 
-32 tests cover the seeder, auth, permissions, discovery filters, two-way
+36 tests cover the seeder, auth, permissions, discovery filters, two-way
 matching, the full request → offer → accept → message → complete → rate
-flow, blocks, profanity filtering, moderation and the state machine.
+flow, blocks, profanity filtering, moderation, the state machine, and
+Google/GitHub sign-in (new account → content review, verified-e-mail
+linking without duplicates, unverified-e-mail rejection).
 CI (GitHub Actions) builds and tests backend + frontend on every push/PR.
+
+### Google/GitHub sign-in setup (free)
+
+Both providers are free; you only register the app and copy two values
+into environment variables — never into the repo.
+
+**Google** — [Google Cloud Console](https://console.cloud.google.com/apis/credentials)
+→ Create credentials → OAuth client ID → Web application. Authorized
+redirect URI: `https://YOUR-API-HOST/api/auth/external/google/callback`
+(locally `http://localhost:5080/api/auth/external/google/callback`).
+Then set `OAuth__Google__ClientId` and `OAuth__Google__ClientSecret`.
+
+**GitHub** — Settings → Developer settings → OAuth Apps → New OAuth App.
+Authorization callback URL:
+`https://YOUR-API-HOST/api/auth/external/github/callback`
+(locally `http://localhost:5080/api/auth/external/github/callback`).
+Then set `OAuth__GitHub__ClientId` and `OAuth__GitHub__ClientSecret`.
+
+Also set `OAuth__FrontendBaseUrl` to the deployed web origin. Until keys
+exist the buttons stay hidden; in Development a simulation stands in so
+the flow can be tried end to end. New OAuth accounts pass the same
+content review as normal registrations, and a verified provider e-mail
+matching an existing account links to it instead of duplicating.
 
 ## Not in launch scope
 

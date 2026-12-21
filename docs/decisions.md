@@ -138,3 +138,22 @@ suggestion. Applied to the favicon, topbar and landing ledger
 (`LogoMark` in `web/src/components/ui.tsx`), Capacitor Android/iOS icons
 and splash at every size, and `web/resources` sources. Source SVG:
 `web/public/logo.svg`.
+
+## Google/GitHub sign-in (approved by Rami, 2026-12-21)
+
+OAuth sign-in with Google and GitHub, free at both providers. Rules settled
+with Rami: a brand-new OAuth account passes the same content review as a
+normal registration (`PendingReview`); a **verified** provider e-mail
+matching an existing account links to it (row in `ExternalLogins`) instead
+of creating a duplicate; normal username/password registration stays.
+Unverified/missing provider e-mail is rejected for linking/creation, so
+nobody can claim another person's account. OAuth users get an unusable
+random password hash. Flow: `GET /api/auth/external/{provider}/start`
+(HMAC-signed state, 10-minute expiry) → provider → `.../callback` →
+redirect to the web app with the session JWT in the URL fragment.
+Client id/secret come from configuration/environment only
+(`OAuth:Google:ClientId` / `OAuth__Google__ClientSecret`, same for GitHub);
+absent keys = explicitly Unconfigured and the button is hidden
+(`GET /api/auth/external/providers`). `OAuth:DevSimulation=true` simulates
+both providers locally and is refused outside Development at startup, like
+the e-mail simulation. App registration steps are in the root README.

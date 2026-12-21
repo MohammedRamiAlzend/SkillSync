@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using SkillSync.Application.Abstractions;
+using SkillSync.Infrastructure.Auth;
 using SkillSync.Infrastructure.Documents;
 using SkillSync.Infrastructure.Email;
 using SkillSync.Infrastructure.Persistence;
@@ -48,6 +49,19 @@ public static class DependencyInjection
         else
             throw new InvalidOperationException(
                 $"Email:Provider '{emailProvider}' has no implementation yet.");
+        // Google/GitHub sign-in (2026-12-21): keys from config/env only;
+        // absent keys = explicitly Unconfigured, button hidden. The dev
+        // simulation is refused outside Development, like the e-mail one.
+        var oauthSimulation = bool.TryParse(config["OAuth:DevSimulation"], out var sim) && sim;
+        if (oauthSimulation && !isDevelopment)
+            throw new InvalidOperationException(
+                "OAuth:DevSimulation is allowed in Development only.");
+        services.AddSingleton<IExternalAuthProvider>(new GoogleOAuthProvider(
+            config["OAuth:Google:ClientId"], config["OAuth:Google:ClientSecret"],
+            oauthSimulation));
+        services.AddSingleton<IExternalAuthProvider>(new GitHubOAuthProvider(
+            config["OAuth:GitHub:ClientId"], config["OAuth:GitHub:ClientSecret"],
+            oauthSimulation));
         return services;
     }
 }

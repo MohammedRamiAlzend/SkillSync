@@ -168,6 +168,9 @@ export const api = {
   register: (b: unknown) => call<AuthResponse>('POST', '/api/auth/register', b),
   login: (b: unknown) => call<AuthResponse>('POST', '/api/auth/login', b),
   me: () => call<UserDto>('GET', '/api/auth/me'),
+  externalProviders: () =>
+    call<{ provider: string; configured: boolean }[]>('GET', '/api/auth/external/providers'),
+  externalStartUrl: (provider: string) => `${BASE}/api/auth/external/${provider}/start`,
   skills: () => call<SkillDto[]>('GET', '/api/skills'),
   suggestSkills: (q: string) =>
     call<SkillDto[]>('GET', `/api/skills/suggest?q=${encodeURIComponent(q)}`),
